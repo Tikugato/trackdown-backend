@@ -1,0 +1,84 @@
+# ==========================================
+# 1. Compiled Binaries & Build Output
+# ==========================================
+/bin/
+/build/
+/trackdown
+/trackdown.exe
+*.exe
+*.dll
+*.so
+*.dylib
+
+# ==========================================
+# 2. Environment & Secrets (Remove this and you're in for a treat)
+# ==========================================
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+
+# ==========================================
+# 3. Go Tooling
+# ==========================================
+*.test
+*.out
+/vendor/
+go.work
+go.work.sum
+
+# ==========================================
+# 4. Logs & Debugging
+# ==========================================
+*.log
+logs/
+__debug_bin*
+
+# ==========================================
+# 5. Testing & Coverage
+# ==========================================
+coverage.txt
+coverage.html
+profile.out
+
+# ==========================================
+# 6. Editors, IDEs & AI Assistants
+# ==========================================
+# VS Code
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# JetBrains (GoLand, IntelliJ, etc.)
+.idea/
+
+# Vim / Emacs
+*~
+*.swp
+*.swo
+
+# AI Assistants
+*claude*
+*copilot*
+
+# ==========================================
+# 7. System Files
+# ==========================================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ==========================================
+# 8. Project-Specific Ignores (EDIT HERE!)
+# ==========================================
+# Only ignoring markdown files that aren't the README for now
+*.md*
+!README.md
+
+# Cached audio sources and transient clips. Never committed, regenerated on demand.
+/data/
+/cache/

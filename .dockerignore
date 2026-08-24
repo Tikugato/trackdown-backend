@@ -1,0 +1,8 @@
+.git
+.gitignore
+*.md
+.env
+.env.*
+data/
+cache/
+spike/
