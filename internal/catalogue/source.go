@@ -63,6 +63,14 @@ type RankedSource interface {
 	Link(ref MapRef) (string, string)
 }
 
+func Kinds(sources []RankedSource) []string {
+	kinds := make([]string, 0, len(sources))
+	for _, source := range sources {
+		kinds = append(kinds, source.Kind())
+	}
+	return kinds
+}
+
 func Upstreams(sources []RankedSource) map[string]audio.Resolver {
 	upstreams := make(map[string]audio.Resolver, len(sources))
 	for _, source := range sources {

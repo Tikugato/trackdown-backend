@@ -56,6 +56,7 @@ func run() error {
 	log.Info("database ready", "schema_version", version)
 
 	sources := rankedSources(cfg)
+	log.Info("catalogue sources", "kinds", catalogue.Kinds(sources))
 	audioConfig := audio.Config{Dir: cfg.AudioCacheDir, MaxBytes: cfg.AudioCacheMaxBytes, TransientMaxBytes: cfg.AudioTransientMaxBytes, UserAgent: cfg.UserAgent}
 	clipStore, err := audio.NewStore(audioConfig, catalogue.Upstreams(sources), db.NewAudioLedger(pool), log)
 	if err != nil {

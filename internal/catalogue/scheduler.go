@@ -100,6 +100,7 @@ func (s *Syncer) snapshotPresent(ctx context.Context) bool {
 
 func (s *Syncer) runOnce(ctx context.Context, name string, run func(context.Context) (Result, error)) {
 	started := time.Now()
+	s.log.InfoContext(ctx, "catalogue sync started", "sync", name)
 	result, err := run(ctx)
 	if err != nil {
 		s.log.ErrorContext(ctx, "catalogue sync failed", "sync", name, "error", err)

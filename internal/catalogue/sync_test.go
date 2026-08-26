@@ -592,3 +592,22 @@ func TestSameSeedDrawsTheSameSongs(t *testing.T) {
 		seen[track.SongID] = true
 	}
 }
+
+func TestASourceRepeatingAMapStoresItOnce(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+
+	repeated := testMap(7)
+	repeated.Title = "Second Sighting"
+	catalogue := []RankedMap{testMap(7), repeated, testMap(8)}
+	result, err := syncerFor(t, pool, scoreSaberFake(&catalogue)).Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("reconcile with a repeated map: %v", err)
+	}
+	if result.Stored != 2 || result.Skipped != 1 {
+		t.Errorf("result = %+v, want 2 stored and the repeat skipped", result)
+	}
+	if songs := count(t, pool, `SELECT count(*) FROM song WHERE title = 'Song 7'`); songs != 1 {
+		t.Errorf("stored %d rows for the repeated map, want 1 and the first sighting kept", songs)
+	}
+}

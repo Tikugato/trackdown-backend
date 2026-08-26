@@ -96,7 +96,7 @@ func unknownOnly(page []RankedMap, known map[string]struct{}) []RankedMap {
 }
 
 func (s *Syncer) persist(ctx context.Context, found []RankedMap, reconcile bool) (Result, error) {
-	complete, err := s.source.Complete(ctx, found)
+	complete, err := s.source.Complete(ctx, uniqueByHash(found))
 	if err != nil {
 		return Result{}, err
 	}
@@ -295,6 +295,20 @@ func finish(ctx context.Context, tx pgx.Tx, sourceID, poolID string, found []Ran
 	}
 	result.PoolSize = size
 	return nil
+}
+
+func uniqueByHash(found []RankedMap) []RankedMap {
+	seen := make(map[string]struct{}, len(found))
+	unique := make([]RankedMap, 0, len(found))
+	for _, m := range found {
+		hash := strings.ToLower(m.Hash)
+		if _, dup := seen[hash]; dup {
+			continue
+		}
+		seen[hash] = struct{}{}
+		unique = append(unique, m)
+	}
+	return unique
 }
 
 func namesOf(found []RankedMap, pick func(RankedMap) string) map[string]string {
