@@ -587,3 +587,29 @@ func (g *guestBook) size() int {
 	defer g.mu.Unlock()
 	return len(g.players)
 }
+
+func TestRejoiningTheSameLobbyKeepsYourSeat(t *testing.T) {
+	h := newHarness(t)
+	host := h.dial(t)
+	guest := h.dial(t)
+	hostWelcome := host.hello("Host")
+	guest.hello("Guest")
+
+	host.send(TypeCreate, createData())
+	room := decode[LobbyData](t, host.await(EventLobby))
+	guest.send(TypeJoin, JoinData{Code: room.Code})
+	guest.await(EventLobby)
+	host.await(EventPlayerJoined)
+
+	host.send(TypeJoin, JoinData{Code: room.Code})
+	again := decode[LobbyData](t, host.await(EventLobby))
+
+	if again.HostID != hostWelcome.PlayerID {
+		t.Errorf("host after rejoining = %q, want %q", again.HostID, hostWelcome.PlayerID)
+	}
+	for _, seat := range again.Players {
+		if seat.PlayerID == hostWelcome.PlayerID && !seat.Present {
+			t.Error("rejoining the same lobby marked the player as gone")
+		}
+	}
+}

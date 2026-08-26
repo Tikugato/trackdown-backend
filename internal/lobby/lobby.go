@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	guessCooldown     = 500 * time.Millisecond
+	guessCooldown     = 400 * time.Millisecond
 	defaultEmptyGrace = 60 * time.Second
 	timerBuffer       = 8
 	eventBuffer       = 64

@@ -17,6 +17,8 @@ const (
 	writeBuffer       = 64
 	messagesPerSecond = 30
 	leaveTimeout      = 2 * time.Second
+	writeTimeout      = 10 * time.Second
+	heartbeat         = 25 * time.Second
 )
 
 var (
@@ -92,16 +94,29 @@ func (s *session) announce(ctx context.Context, player lobby.Player) {
 }
 
 func (s *session) writeLoop(ctx context.Context) {
+	defer s.conn.CloseNow()
+	beat := time.NewTicker(heartbeat)
+	defer beat.Stop()
 	for {
 		select {
 		case envelope := <-s.writes:
-			if err := wsjson.Write(ctx, s.conn, envelope); err != nil {
+			if err := s.timed(ctx, func(ctx context.Context) error { return wsjson.Write(ctx, s.conn, envelope) }); err != nil {
+				return
+			}
+		case <-beat.C:
+			if err := s.timed(ctx, s.conn.Ping); err != nil {
 				return
 			}
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+func (s *session) timed(ctx context.Context, step func(context.Context) error) error {
+	bounded, cancel := context.WithTimeout(ctx, writeTimeout)
+	defer cancel()
+	return step(bounded)
 }
 
 func (s *session) readLoop(ctx context.Context) {
@@ -186,7 +201,6 @@ func (s *session) onHello(ctx context.Context, envelope Envelope) error {
 	s.mu.Lock()
 	s.player, s.resume = player, token
 	s.mu.Unlock()
-	s.announce(ctx, player)
 
 	s.send(EventWelcome, WelcomeData{
 		PlayerID:     player.ID,
@@ -196,6 +210,7 @@ func (s *session) onHello(ctx context.Context, envelope Envelope) error {
 		Resume:       token,
 		ServerTimeMS: millis(time.Now()),
 	})
+	s.announce(ctx, player)
 	return nil
 }
 
@@ -276,12 +291,23 @@ func (s *session) onJoin(ctx context.Context, envelope Envelope) error {
 }
 
 func (s *session) attach(ctx context.Context, target *lobby.Lobby) error {
-	s.leaveCurrent("left")
+	if s.joined() == target {
+		s.detach()
+	} else {
+		s.leaveCurrent("left")
+	}
 
 	events, cancel, err := target.Subscribe(context.Background())
 	if err != nil {
 		return err
 	}
+	snapshot, err := target.Snapshot(ctx)
+	if err != nil {
+		cancel()
+		return err
+	}
+	s.sendLobby(target, snapshot)
+
 	pumpCtx, stop := context.WithCancel(context.Background())
 	go func() {
 		defer cancel()
@@ -291,12 +317,6 @@ func (s *session) attach(ctx context.Context, target *lobby.Lobby) error {
 	s.mu.Lock()
 	s.current, s.stop = target, stop
 	s.mu.Unlock()
-
-	snapshot, err := target.Snapshot(ctx)
-	if err != nil {
-		return err
-	}
-	s.sendLobby(target, snapshot)
 	s.hub.presence.moved(s.present(), target.Code())
 	return nil
 }
@@ -348,22 +368,26 @@ func maskData(mask lobby.Mask) *lobby.Mask {
 	return &mask
 }
 
-func (s *session) leaveCurrent(reason string) {
+func (s *session) detach() *lobby.Lobby {
 	s.mu.Lock()
-	target, stop, player := s.current, s.stop, s.player
+	target, stop := s.current, s.stop
 	s.current, s.stop = nil, nil
 	s.mu.Unlock()
-
-	if target == nil {
-		return
-	}
 	if stop != nil {
 		stop()
+	}
+	return target
+}
+
+func (s *session) leaveCurrent(reason string) {
+	target := s.detach()
+	if target == nil {
+		return
 	}
 	s.hub.presence.moved(s.present(), "")
 	ctx, cancel := context.WithTimeout(context.Background(), leaveTimeout)
 	defer cancel()
-	target.Leave(ctx, player.ID, reason)
+	target.Leave(ctx, s.who().ID, reason)
 }
 
 func (s *session) onStart(ctx context.Context, envelope Envelope) error {
