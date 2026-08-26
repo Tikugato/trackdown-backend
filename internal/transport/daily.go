@@ -54,7 +54,6 @@ type DailyStateData struct {
 	Done         bool              `json:"done"`
 	ClipURL      string            `json:"clip_url"`
 	ClipLengthMS int64             `json:"clip_length_ms"`
-	Mask         *lobby.Mask       `json:"mask,omitempty"`
 	Rating       string            `json:"rating,omitempty"`
 	HintKinds    []string          `json:"hint_kinds"`
 	Hints        map[string]string `json:"hints"`
@@ -114,7 +113,6 @@ func (s *session) dailyState(view daily.View, playerID string) DailyStateData {
 		Done:         view.Done(),
 		ClipURL:      "/clip/" + token,
 		ClipLengthMS: view.ClipLength().Milliseconds(),
-		Mask:         maskData(view.Challenge.Track.Objective.Mask()),
 		Rating:       view.Challenge.Track.Rating,
 		HintKinds:    view.Available(),
 		Hints:        map[string]string{},
