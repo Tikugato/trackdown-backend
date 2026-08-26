@@ -97,7 +97,7 @@ func NewBeatLeaderClient(beatSaver *BeatSaverClient, userAgent string, minInterv
 func (c *BeatLeaderClient) Kind() string { return beatLeaderKind }
 
 func (c *BeatLeaderClient) Pool() PoolSpec {
-	return PoolSpec{Slug: "beatleader-ranked", Name: "BeatLeader Ranked", Blurb: "Every map currently ranked on BeatLeader."}
+	return PoolSpec{Slug: "beatleader-ranked", Name: "BeatLeader", Blurb: "Every map currently ranked on BeatLeader."}
 }
 
 func (c *BeatLeaderClient) rankedPage(ctx context.Context, page int) (beatLeaderPage, error) {

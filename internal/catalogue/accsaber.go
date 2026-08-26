@@ -113,7 +113,7 @@ func NewAccSaberClient(beatSaver *BeatSaverClient, userAgent string, minInterval
 func (c *AccSaberClient) Kind() string { return accSaberKind }
 
 func (c *AccSaberClient) Pool() PoolSpec {
-	return PoolSpec{Slug: "accsaber-ranked", Name: "AccSaber Ranked", Blurb: "Every map currently ranked on AccSaber."}
+	return PoolSpec{Slug: "accsaber-ranked", Name: "AccSaber", Blurb: "Every map currently ranked on AccSaber."}
 }
 
 func (c *AccSaberClient) EachRanked(ctx context.Context, newestFirst bool, visit func([]RankedMap) (bool, error)) error {

@@ -169,7 +169,7 @@ func listPools(t *testing.T, pool *pgxpool.Pool) []db.PoolInfo {
 
 func TestPoolsListsWhatALobbyCanActuallyUse(t *testing.T) {
 	pool := testPool(t)
-	ranked := seedPool(t, pool, "scoresaber-ranked", "ScoreSaber Ranked", "ranked", 2099, true)
+	ranked := seedPool(t, pool, "scoresaber-ranked", "ScoreSaber", "ranked", 2099, true)
 	seedPool(t, pool, "curated-mix", "Curated Mix", "curated", 40, true)
 	seedPool(t, pool, "someones-private", "Private", "curated", 12, false)
 	seedPool(t, pool, "still-building", "Empty", "curated", 0, true)
@@ -178,7 +178,7 @@ func TestPoolsListsWhatALobbyCanActuallyUse(t *testing.T) {
 	if len(pools) != 2 {
 		t.Fatalf("listed %d pools, want the 2 public non-empty ones, got %+v", len(pools), pools)
 	}
-	if pools[0].Name != "ScoreSaber Ranked" || pools[1].Name != "Curated Mix" {
+	if pools[0].Name != "ScoreSaber" || pools[1].Name != "Curated Mix" {
 		t.Errorf("pools = %q and %q, want the biggest pool first", pools[0].Name, pools[1].Name)
 	}
 
