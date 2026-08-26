@@ -18,7 +18,7 @@ services:
   trackdown:
     build: .
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-trackdown}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-trackdown}?sslmode=disable
+      DATABASE_URL: ${DATABASE_URL:-postgres://${POSTGRES_USER:-trackdown}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-trackdown}?sslmode=disable}
       LISTEN_ADDR: ":8080"
       ENVIRONMENT: production
       LOG_LEVEL: ${LOG_LEVEL:-info}
