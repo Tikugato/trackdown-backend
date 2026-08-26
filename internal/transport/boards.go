@@ -121,6 +121,9 @@ func profileHandler(deps Deps) http.HandlerFunc {
 			http.NotFound(w, r)
 			return
 		}
+		if err == nil {
+			profile.Relation, err = relationTo(ctx, r, deps, playerID)
+		}
 		if err != nil {
 			deps.Log.ErrorContext(ctx, "could not read profile", "error", err)
 			http.Error(w, "lookup failed", http.StatusInternalServerError)
@@ -128,6 +131,17 @@ func profileHandler(deps Deps) http.HandlerFunc {
 		}
 		writeJSON(w, http.StatusOK, profile)
 	}
+}
+
+func relationTo(ctx context.Context, r *http.Request, deps Deps, targetID string) (string, error) {
+	if deps.Members == nil {
+		return "", nil
+	}
+	me, err := deps.Members.Principal(r)
+	if err != nil || me.IsGuest || me.ID == targetID {
+		return "", nil
+	}
+	return db.RelationBetween(ctx, deps.Pool, me.ID, targetID)
 }
 
 func parseFilter(query url.Values) (db.BoardFilter, error) {

@@ -76,6 +76,7 @@ type Profile struct {
 	Colour   string       `json:"colour,omitempty"`
 	Avatar   string       `json:"avatar,omitempty"`
 	JoinedAt time.Time    `json:"joined_at"`
+	Relation string       `json:"relation,omitempty"`
 	Stats    ProfileStats `json:"stats"`
 }
 

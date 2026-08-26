@@ -29,7 +29,7 @@ func eligibleQuery(c *db.Clauses, pools []lobby.PoolPick) string {
 func drawQuery(pools []lobby.PoolPick, count int, seed string) (string, []any) {
 	c := &db.Clauses{}
 	query := eligibleQuery(c, pools) + `, drawn AS (
-			SELECT e.song_id AS id, min(e.pool_id::text)::uuid AS pool_id, md5(` + c.Bind(seed) + ` || e.song_id::text) AS lot
+			SELECT e.song_id AS id, min(e.pool_id::text)::uuid AS pool_id, array_agg(DISTINCT e.pool_id) AS pool_ids, md5(` + c.Bind(seed) + ` || e.song_id::text) AS lot
 			FROM eligible e
 			WHERE EXISTS (SELECT 1 FROM song_alias al WHERE al.song_id = e.song_id)
 			GROUP BY e.song_id

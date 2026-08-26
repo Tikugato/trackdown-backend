@@ -560,7 +560,7 @@ func TestEveryShippedHintKindCanBeRecorded(t *testing.T) {
 		StartedAt: time.Now(),
 	})
 
-	kinds := []string{"duration", "bpm", "ranked_date", "stars", "mapper", "cover"}
+	kinds := []string{"duration", "bpm", "ranked_date", "pool", "stars", "mapper", "cover"}
 	hints := make([]lobby.HintRecord, 0, len(kinds))
 	for _, kind := range kinds {
 		hints = append(hints, lobby.HintRecord{Kind: kind, PlayerID: member.ID, RevealedAt: time.Now()})

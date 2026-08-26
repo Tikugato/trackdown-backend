@@ -80,21 +80,35 @@ func FriendCircle(ctx context.Context, q Queryer, playerID string) (Circle, erro
 	return circle, rows.Err()
 }
 
+func relationExpr(target string) string {
+	return `coalesce((
+		           SELECT CASE WHEN f.status = 'accepted' THEN $2 WHEN f.requester_id = $1 THEN $3 ELSE $4 END
+		           FROM friendship f
+		           WHERE (f.requester_id = $1 AND f.addressee_id = ` + target + `) OR (f.requester_id = ` + target + ` AND f.addressee_id = $1)
+		       ), $5)`
+}
+
+func RelationBetween(ctx context.Context, q Queryer, playerID, targetID string) (string, error) {
+	var relation string
+	err := q.QueryRow(ctx, `SELECT `+relationExpr("$6::uuid"),
+		playerID, RelationFriend, RelationOutgoing, RelationIncoming, RelationNone, targetID).Scan(&relation)
+	if err != nil {
+		return "", fmt.Errorf("relation: %w", err)
+	}
+	return relation, nil
+}
+
 func SearchPlayers(ctx context.Context, q Queryer, playerID, search string) ([]Person, error) {
 	rows, err := q.Query(ctx, `
 		SELECT p.id, p.display_name, coalesce(p.colour, ''), coalesce(a.checksum, ''),
-		       coalesce((
-		           SELECT CASE WHEN f.status = 'accepted' THEN $3 WHEN f.requester_id = $1 THEN $4 ELSE $5 END
-		           FROM friendship f
-		           WHERE (f.requester_id = $1 AND f.addressee_id = p.id) OR (f.requester_id = p.id AND f.addressee_id = $1)
-		       ), $6)
+		       `+relationExpr("p.id")+`
 		FROM player p
 		LEFT JOIN asset a ON a.id = p.avatar_asset_id
 		WHERE NOT p.is_guest AND p.id <> $1
-		  AND (p.display_name ILIKE $2 OR p.discord_username ILIKE $2)
+		  AND (p.display_name ILIKE $6 OR p.discord_username ILIKE $6)
 		ORDER BY p.display_name
 		LIMIT $7`,
-		playerID, LikePattern(search), RelationFriend, RelationOutgoing, RelationIncoming, RelationNone, searchLimit)
+		playerID, RelationFriend, RelationOutgoing, RelationIncoming, RelationNone, LikePattern(search), searchLimit)
 	if err != nil {
 		return nil, fmt.Errorf("search players: %w", err)
 	}

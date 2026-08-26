@@ -45,6 +45,7 @@ type playable struct {
 	rankedAt   *time.Time
 	coverURL   string
 	beatSaver  string
+	pools      string
 	aliases    []string
 }
 
@@ -58,7 +59,7 @@ func (p *Picker) Pick(ctx context.Context, pools []lobby.PoolPick, count int, se
 	}
 	tracks := make([]lobby.Track, 0, len(chosen))
 	for _, found := range chosen {
-		tracks = append(tracks, p.trackFor(found))
+		tracks = append(tracks, p.trackFor(found, len(pools) > 1))
 	}
 	return tracks, nil
 }
@@ -69,6 +70,7 @@ const playableColumns = `
 		       coalesce(a.name, ''), coalesce(m.name, ''),
 		       s.duration_ms, s.bpm, ss.ranked_at,
 		       coalesce(cover.source_url, ''), coalesce(s.beatsaver_id, ''),
+		       (SELECT string_agg(pl.name, ', ' ORDER BY pl.name) FROM pool pl WHERE pl.id = ANY(d.pool_ids)),
 		       (SELECT array_agg(al.alias_normalized) FROM song_alias al WHERE al.song_id = s.id)
 		FROM drawn d
 		JOIN song s ON s.id = d.id AND s.audio_hash IS NOT NULL
@@ -91,14 +93,14 @@ func (p *Picker) draw(ctx context.Context, pools []lobby.PoolPick, count int, se
 }
 
 func (p *Picker) Track(ctx context.Context, poolID, songID string) (lobby.Track, error) {
-	found, err := p.load(ctx, `WITH drawn AS (SELECT $2::uuid AS id, $1::uuid AS pool_id)`+playableColumns, poolID, songID)
+	found, err := p.load(ctx, `WITH drawn AS (SELECT $2::uuid AS id, $1::uuid AS pool_id, ARRAY[$1::uuid] AS pool_ids)`+playableColumns, poolID, songID)
 	if err != nil {
 		return lobby.Track{}, err
 	}
 	if len(found) == 0 {
 		return lobby.Track{}, fmt.Errorf("song is not playable")
 	}
-	return p.trackFor(found[0]), nil
+	return p.trackFor(found[0], false), nil
 }
 
 func (p *Picker) load(ctx context.Context, query string, args ...any) ([]playable, error) {
@@ -112,7 +114,7 @@ func (p *Picker) load(ctx context.Context, query string, args ...any) ([]playabl
 	for rows.Next() {
 		var found playable
 		err := rows.Scan(&found.songID, &found.poolID, &found.source, &found.rating, &found.externalID, &found.audioHash, &found.title,
-			&found.artist, &found.mapper, &found.durationMS, &found.bpm, &found.rankedAt, &found.coverURL, &found.beatSaver, &found.aliases)
+			&found.artist, &found.mapper, &found.durationMS, &found.bpm, &found.rankedAt, &found.coverURL, &found.beatSaver, &found.pools, &found.aliases)
 		if err != nil {
 			return nil, fmt.Errorf("scan track: %w", err)
 		}
@@ -169,7 +171,7 @@ func (p *Picker) RatingHint(ctx context.Context, track lobby.Track) (lobby.Hint,
 	return lobby.Hint{Kind: track.Rating, Value: label}, true
 }
 
-func (p *Picker) trackFor(found playable) lobby.Track {
+func (p *Picker) trackFor(found playable, pooled bool) lobby.Track {
 	sourceName, sourceURL := sourceFor(found)
 	return lobby.Track{
 		SongID:     found.songID,
@@ -187,12 +189,12 @@ func (p *Picker) trackFor(found playable) lobby.Track {
 			SourceName: sourceName,
 			SourceURL:  sourceURL,
 			Candidate:  matching.Candidate{Aliases: found.aliases, Artist: found.artist},
-			Available:  hintsFor(found),
+			Available:  hintsFor(found, pooled),
 		},
 	}
 }
 
-func hintsFor(found playable) []lobby.Hint {
+func hintsFor(found playable, pooled bool) []lobby.Hint {
 	hints := []lobby.Hint{
 		{Kind: "duration", Value: (time.Duration(found.durationMS) * time.Millisecond).Round(time.Second).String()},
 	}
@@ -207,6 +209,9 @@ func hintsFor(found playable) []lobby.Hint {
 	}
 	if found.mapper != "" {
 		hints = append(hints, lobby.Hint{Kind: "mapper", Value: found.mapper})
+	}
+	if pooled && found.pools != "" {
+		hints = append(hints, lobby.Hint{Kind: "pool", Value: found.pools})
 	}
 	return hints
 }

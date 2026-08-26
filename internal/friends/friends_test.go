@@ -255,3 +255,22 @@ func TestOfflineFriendsCarryLastSeen(t *testing.T) {
 		t.Errorf("last seen = %v, want a fresh stamp", friend.LastSeen)
 	}
 }
+
+func TestRelationBetweenSeesBothSides(t *testing.T) {
+	b := newBench(t)
+	ctx := context.Background()
+	expect := func(from, to lobby.Player, want string) {
+		t.Helper()
+		got, err := db.RelationBetween(ctx, b.pool, from.ID, to.ID)
+		if err != nil || got != want {
+			t.Errorf("relation %s -> %s = %q (%v), want %q", from.Name, to.Name, got, err, want)
+		}
+	}
+	expect(b.alice, b.bob, db.RelationNone)
+	b.call("alice", http.MethodPost, "/friends/"+b.bob.ID, nil)
+	expect(b.alice, b.bob, db.RelationOutgoing)
+	expect(b.bob, b.alice, db.RelationIncoming)
+	b.call("bob", http.MethodPost, "/friends/"+b.alice.ID, nil)
+	expect(b.alice, b.bob, db.RelationFriend)
+	expect(b.bob, b.alice, db.RelationFriend)
+}
