@@ -38,6 +38,7 @@ type playable struct {
 	externalID string
 	audioHash  string
 	title      string
+	subtitle   string
 	artist     string
 	mapper     string
 	durationMS int
@@ -66,7 +67,7 @@ func (p *Picker) Pick(ctx context.Context, pools []lobby.PoolPick, count int, se
 
 const playableColumns = `
 		SELECT s.id, d.pool_id, coalesce(src.kind, ''), coalesce(src.rating_kind, 'stars'), coalesce(ss.external_id, ''),
-		       s.audio_hash, s.title,
+		       s.audio_hash, s.title, coalesce(s.subtitle, ''),
 		       coalesce(a.name, ''), coalesce(m.name, ''),
 		       s.duration_ms, s.bpm, ss.ranked_at,
 		       coalesce(cover.source_url, ''), coalesce(s.beatsaver_id, ''),
@@ -113,7 +114,7 @@ func (p *Picker) load(ctx context.Context, query string, args ...any) ([]playabl
 	var chosen []playable
 	for rows.Next() {
 		var found playable
-		err := rows.Scan(&found.songID, &found.poolID, &found.source, &found.rating, &found.externalID, &found.audioHash, &found.title,
+		err := rows.Scan(&found.songID, &found.poolID, &found.source, &found.rating, &found.externalID, &found.audioHash, &found.title, &found.subtitle,
 			&found.artist, &found.mapper, &found.durationMS, &found.bpm, &found.rankedAt, &found.coverURL, &found.beatSaver, &found.pools, &found.aliases)
 		if err != nil {
 			return nil, fmt.Errorf("scan track: %w", err)
@@ -183,6 +184,7 @@ func (p *Picker) trackFor(found playable, pooled bool) lobby.Track {
 		Duration:   time.Duration(found.durationMS) * time.Millisecond,
 		Objective: lobby.TitleObjective{
 			Title:      found.title,
+			Subtitle:   found.subtitle,
 			Artist:     found.artist,
 			Mapper:     found.mapper,
 			CoverURL:   found.coverURL,

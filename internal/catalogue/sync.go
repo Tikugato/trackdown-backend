@@ -40,15 +40,16 @@ func (s *Syncer) Source() RankedSource {
 }
 
 func (s *Syncer) Reconcile(ctx context.Context) (Result, error) {
-	var ranked []RankedMap
+	var total Result
+	var seen []string
 	err := s.source.EachRanked(ctx, false, func(page []RankedMap) (bool, error) {
-		ranked = append(ranked, page...)
-		return true, nil
+		seen = append(seen, externalIDsOf(page)...)
+		return true, s.persistInto(ctx, page, &total)
 	})
 	if err != nil {
 		return Result{}, err
 	}
-	return s.persist(ctx, ranked, true)
+	return total, s.delist(ctx, seen, &total)
 }
 
 func (s *Syncer) Incremental(ctx context.Context) (Result, error) {
@@ -56,19 +57,30 @@ func (s *Syncer) Incremental(ctx context.Context) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	var fresh []RankedMap
+	var total Result
 	err = s.source.EachRanked(ctx, true, func(page []RankedMap) (bool, error) {
-		newOnes := unknownOnly(page, known)
-		fresh = append(fresh, newOnes...)
-		return len(newOnes) > 0, nil
+		fresh := unknownOnly(page, known)
+		if len(fresh) == 0 {
+			return false, nil
+		}
+		return true, s.persistInto(ctx, fresh, &total)
 	})
 	if err != nil {
 		return Result{}, err
 	}
-	if len(fresh) == 0 {
-		return Result{}, nil
+	return total, nil
+}
+
+func (s *Syncer) persistInto(ctx context.Context, page []RankedMap, total *Result) error {
+	result, err := s.persist(ctx, page)
+	if err != nil {
+		return err
 	}
-	return s.persist(ctx, fresh, false)
+	total.Scanned += result.Scanned
+	total.Stored += result.Stored
+	total.Skipped += result.Skipped
+	total.PoolSize = result.PoolSize
+	return nil
 }
 
 func (s *Syncer) currentExternalIDs(ctx context.Context) (map[string]struct{}, error) {
@@ -95,7 +107,7 @@ func unknownOnly(page []RankedMap, known map[string]struct{}) []RankedMap {
 	return fresh
 }
 
-func (s *Syncer) persist(ctx context.Context, found []RankedMap, reconcile bool) (Result, error) {
+func (s *Syncer) persist(ctx context.Context, found []RankedMap) (Result, error) {
 	complete, err := s.source.Complete(ctx, uniqueByHash(found))
 	if err != nil {
 		return Result{}, err
@@ -118,10 +130,30 @@ func (s *Syncer) persist(ctx context.Context, found []RankedMap, reconcile bool)
 		return Result{}, err
 	}
 	result := Result{Scanned: len(found), Stored: len(rows), Skipped: len(found) - len(rows)}
-	if err := finish(ctx, tx, sourceID, poolID, found, reconcile, &result); err != nil {
+	if result.PoolSize, err = db.RefreshPoolCount(ctx, tx, poolID); err != nil {
 		return Result{}, err
 	}
 	return result, tx.Commit(ctx)
+}
+
+func (s *Syncer) delist(ctx context.Context, seen []string, total *Result) error {
+	if len(seen) == 0 {
+		return nil
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	sourceID, poolID, err := openTarget(ctx, tx, s.source)
+	if err != nil {
+		return err
+	}
+	if err := finish(ctx, tx, sourceID, poolID, seen, total); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func openTarget(ctx context.Context, tx pgx.Tx, source RankedSource) (string, string, error) {
@@ -166,10 +198,11 @@ func songRow(m RankedMap, artistIDs, mapperIDs map[string]string) (preparedSong,
 	if m.Duration <= 0 || m.Title == "" {
 		return preparedSong{}, false
 	}
+	subtitle := distinctSubtitle(m.Title, m.Subtitle)
 	row := db.SongRow{
 		AudioHash:   strings.ToLower(m.Hash),
 		Title:       m.Title,
-		Subtitle:    db.Optional(m.Subtitle),
+		Subtitle:    db.Optional(subtitle),
 		ArtistID:    lookup(artistIDs, m.Artist),
 		MapperID:    lookup(mapperIDs, m.Mapper),
 		BeatSaverID: db.Optional(m.BeatSaverID),
@@ -180,10 +213,17 @@ func songRow(m RankedMap, artistIDs, mapperIDs map[string]string) (preparedSong,
 	}
 	return preparedSong{row: row, coverURL: m.CoverURL, difficulties: m.Difficulties, aliases: matching.Aliases(matching.Song{
 		Title:    m.Title,
-		Subtitle: m.Subtitle,
+		Subtitle: subtitle,
 		Artist:   m.Artist,
 		Manual:   m.AlsoKnownAs,
 	})}, true
+}
+
+func distinctSubtitle(title, subtitle string) string {
+	if subtitle == "" || strings.Contains(matching.Normalize(title), matching.Normalize(subtitle)) {
+		return ""
+	}
+	return subtitle
 }
 
 func writeRows(ctx context.Context, tx pgx.Tx, sourceID, poolID string, prepared []preparedSong) error {
@@ -277,23 +317,20 @@ func writeAliases(ctx context.Context, tx pgx.Tx, songIDs map[string]string, pre
 	return db.UpsertSongAliases(ctx, tx, owners, values, sources)
 }
 
-func finish(ctx context.Context, tx pgx.Tx, sourceID, poolID string, found []RankedMap, reconcile bool, result *Result) error {
-	if reconcile {
-		delisted, err := db.DelistMissing(ctx, tx, sourceID, externalIDsOf(found))
-		if err != nil {
-			return err
-		}
-		pruned, err := db.PruneDelistedFromPool(ctx, tx, poolID, sourceID)
-		if err != nil {
-			return err
-		}
-		result.Delisted, result.Pruned = delisted, pruned
+func finish(ctx context.Context, tx pgx.Tx, sourceID, poolID string, seen []string, result *Result) error {
+	delisted, err := db.DelistMissing(ctx, tx, sourceID, seen)
+	if err != nil {
+		return err
+	}
+	pruned, err := db.PruneDelistedFromPool(ctx, tx, poolID, sourceID)
+	if err != nil {
+		return err
 	}
 	size, err := db.RefreshPoolCount(ctx, tx, poolID)
 	if err != nil {
 		return err
 	}
-	result.PoolSize = size
+	result.Delisted, result.Pruned, result.PoolSize = delisted, pruned, size
 	return nil
 }
 

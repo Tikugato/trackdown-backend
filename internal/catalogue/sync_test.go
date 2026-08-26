@@ -27,10 +27,11 @@ func testPool(t *testing.T) *pgxpool.Pool {
 
 type fakeSource struct {
 	beatSaber
-	kind     string
-	maps     *[]RankedMap
-	pageSize int
-	visits   int
+	kind      string
+	maps      *[]RankedMap
+	pageSize  int
+	visits    int
+	failAfter int
 }
 
 func (f *fakeSource) Kind() string { return f.kind }
@@ -50,6 +51,9 @@ func (f *fakeSource) EachRanked(_ context.Context, newestFirst bool, visit func(
 		keepGoing, err := visit(current[start:min(start+size, len(current))])
 		if err != nil || !keepGoing {
 			return err
+		}
+		if f.failAfter > 0 && f.visits >= f.failAfter {
+			return fmt.Errorf("upstream fell over after page %d", f.visits)
 		}
 	}
 	return nil
@@ -609,5 +613,44 @@ func TestASourceRepeatingAMapStoresItOnce(t *testing.T) {
 	}
 	if songs := count(t, pool, `SELECT count(*) FROM song WHERE title = 'Song 7'`); songs != 1 {
 		t.Errorf("stored %d rows for the repeated map, want 1 and the first sighting kept", songs)
+	}
+}
+
+func TestAWalkThatFailsHalfwayKeepsThePagesBeforeIt(t *testing.T) {
+	pool := testPool(t)
+	catalogue := testMaps(1, 6)
+	source := &fakeSource{kind: "scoresaber", maps: &catalogue, pageSize: 2, failAfter: 2}
+	syncer := syncerFor(t, pool, source)
+
+	if _, err := syncer.Reconcile(context.Background()); err == nil {
+		t.Fatal("the walk was cut short and the reconcile must say so")
+	}
+	if songs := count(t, pool, `SELECT count(*) FROM song`); songs != 4 {
+		t.Errorf("kept %d songs after two good pages, want 4", songs)
+	}
+	if size := count(t, pool, `SELECT song_count FROM pool WHERE slug = scoresaber-ranked`); size != 4 {
+		t.Errorf("pool shows %d songs, want 4 so it is playable while the rest arrives", size)
+	}
+}
+
+func TestAWalkThatReturnsNothingDelistsNothing(t *testing.T) {
+	pool := testPool(t)
+	ctx := context.Background()
+	catalogue := testMaps(1, 3)
+	syncer := syncerFor(t, pool, scoreSaberFake(&catalogue))
+	if _, err := syncer.Reconcile(ctx); err != nil {
+		t.Fatalf("first reconcile: %v", err)
+	}
+
+	catalogue = nil
+	result, err := syncer.Reconcile(ctx)
+	if err != nil {
+		t.Fatalf("empty reconcile: %v", err)
+	}
+	if result.Delisted != 0 || result.Scanned != 0 {
+		t.Errorf("result = %+v, want nothing delisted when the upstream answered with nothing", result)
+	}
+	if current := count(t, pool, `SELECT count(*) FROM song_source WHERE is_current`); current != 3 {
+		t.Errorf("%d maps still current, want all 3", current)
 	}
 }
