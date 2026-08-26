@@ -16,7 +16,7 @@ import (
 
 const (
 	minQueryRunes    = 3
-	maxSuggestions   = 10
+	maxSuggestions   = 15
 	lookupBudget     = 2 * time.Second
 	suggestionsPer   = 20
 	suggestionWindow = time.Second
@@ -44,12 +44,12 @@ func (s *Suggester) Handle(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), lookupBudget)
 	defer cancel()
 
-	titles, err := db.SuggestTitles(ctx, s.pool, query, maxSuggestions)
+	suggestions, err := db.SuggestTitles(ctx, s.pool, query, maxSuggestions)
 	if err != nil {
 		http.Error(w, "lookup failed", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, titles)
+	writeJSON(w, http.StatusOK, suggestions)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

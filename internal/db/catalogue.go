@@ -325,37 +325,43 @@ func (l AudioLedger) ReconcileAudioCached(ctx context.Context, cachedHashes []st
 	return tag.RowsAffected(), nil
 }
 
-func SuggestTitles(ctx context.Context, q Queryer, normalized string, limit int) ([]string, error) {
+type Suggestion struct {
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+}
+
+func SuggestTitles(ctx context.Context, q Queryer, normalized string, limit int) ([]Suggestion, error) {
 	rows, err := q.Query(ctx, `
-		SELECT title
+		SELECT title, artist
 		FROM (
-			SELECT s.title, 0 AS closeness
+			SELECT s.title, a.name AS artist, 0 AS closeness, position($2 in al.alias_normalized) AS at
 			FROM song_alias al
 			JOIN song s ON s.id = al.song_id
+			JOIN artist a ON a.id = s.artist_id
 			WHERE al.alias_normalized LIKE $1
 			UNION ALL
-			SELECT s.title, 1
+			SELECT s.title, a.name, 1, position($2 in a.name_normalized)
 			FROM artist a
 			JOIN song s ON s.artist_id = a.id
 			WHERE a.name_normalized LIKE $1
 		) matched
-		GROUP BY title
-		ORDER BY min(closeness), title
-		LIMIT $2`, normalized+"%", limit)
+		GROUP BY title, artist
+		ORDER BY min(closeness), min(at), title
+		LIMIT $3`, LikePattern(normalized), normalized, limit)
 	if err != nil {
 		return nil, fmt.Errorf("suggest titles: %w", err)
 	}
 	defer rows.Close()
 
-	titles := []string{}
+	suggestions := []Suggestion{}
 	for rows.Next() {
-		var title string
-		if err := rows.Scan(&title); err != nil {
+		var found Suggestion
+		if err := rows.Scan(&found.Title, &found.Artist); err != nil {
 			return nil, fmt.Errorf("scan suggestion: %w", err)
 		}
-		titles = append(titles, title)
+		suggestions = append(suggestions, found)
 	}
-	return titles, rows.Err()
+	return suggestions, rows.Err()
 }
 
 type PoolInfo struct {

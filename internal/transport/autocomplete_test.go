@@ -45,7 +45,7 @@ func seedSong(t *testing.T, pool *pgxpool.Pool, title string, aliases ...string)
 	}
 }
 
-func suggest(t *testing.T, suggester *Suggester, query string) (int, []string) {
+func suggest(t *testing.T, suggester *Suggester, query string) (int, []db.Suggestion) {
 	t.Helper()
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/autocomplete?q="+query, nil)
@@ -56,11 +56,19 @@ func suggest(t *testing.T, suggester *Suggester, query string) (int, []string) {
 	if recorder.Code != http.StatusOK {
 		return recorder.Code, nil
 	}
-	var titles []string
-	if err := json.Unmarshal(body, &titles); err != nil {
+	var suggestions []db.Suggestion
+	if err := json.Unmarshal(body, &suggestions); err != nil {
 		t.Fatalf("decode suggestions %q: %v", body, err)
 	}
-	return recorder.Code, titles
+	return recorder.Code, suggestions
+}
+
+func titlesOf(suggestions []db.Suggestion) []string {
+	titles := make([]string, 0, len(suggestions))
+	for _, found := range suggestions {
+		titles = append(titles, found.Title)
+	}
+	return titles
 }
 
 func TestAutocompleteNeedsThreeCharactersAndMatchesAliases(t *testing.T) {
@@ -73,7 +81,8 @@ func TestAutocompleteNeedsThreeCharactersAndMatchesAliases(t *testing.T) {
 		t.Errorf("two characters returned %v, want nothing", titles)
 	}
 
-	_, titles := suggest(t, NewSuggester(pool), "bla")
+	_, found := suggest(t, NewSuggester(pool), "bla")
+	titles := titlesOf(found)
 	if len(titles) != 2 {
 		t.Fatalf("three characters returned %v, want both Black titles", titles)
 	}
@@ -82,7 +91,7 @@ func TestAutocompleteNeedsThreeCharactersAndMatchesAliases(t *testing.T) {
 	}
 
 	_, exact := suggest(t, NewSuggester(pool), "ghost")
-	if len(exact) != 1 || exact[0] != "Ghost" {
+	if len(exact) != 1 || exact[0].Title != "Ghost" {
 		t.Errorf("suggestions = %v, want just Ghost", exact)
 	}
 
@@ -169,8 +178,8 @@ func TestPoolsListsWhatALobbyCanActuallyUse(t *testing.T) {
 	if len(pools) != 2 {
 		t.Fatalf("listed %d pools, want the 2 public non-empty ones, got %+v", len(pools), pools)
 	}
-	if pools[0].Name != "Curated Mix" || pools[1].Name != "ScoreSaber Ranked" {
-		t.Errorf("pools = %q and %q, want them sorted by name", pools[0].Name, pools[1].Name)
+	if pools[0].Name != "ScoreSaber Ranked" || pools[1].Name != "Curated Mix" {
+		t.Errorf("pools = %q and %q, want the biggest pool first", pools[0].Name, pools[1].Name)
 	}
 
 	var found db.PoolInfo
@@ -284,7 +293,8 @@ func TestTypingAnArtistSuggestsTheirTitles(t *testing.T) {
 	seedSongByArtist(t, pool, "Chariot", "USAO", "usao")
 	seedSongByArtist(t, pool, "Ghost", "Camellia", "camellia")
 
-	_, titles := suggest(t, NewSuggester(pool), "usao")
+	_, found := suggest(t, NewSuggester(pool), "usao")
+	titles := titlesOf(found)
 	if len(titles) != 2 {
 		t.Fatalf("suggestions for an artist = %v, want both of their titles", titles)
 	}
@@ -303,11 +313,29 @@ func TestATitleMatchOutranksAnArtistMatch(t *testing.T) {
 	seedSongByArtist(t, pool, "Zebra", "Nekomata", "nekomata")
 	seedSongByArtist(t, pool, "Nekomata Anthem", "Someone Else", "someone else")
 
-	_, titles := suggest(t, NewSuggester(pool), "nekomata")
-	if len(titles) != 2 {
-		t.Fatalf("suggestions = %v, want the title match and the artist match", titles)
+	_, found := suggest(t, NewSuggester(pool), "nekomata")
+	if len(found) != 2 {
+		t.Fatalf("suggestions = %+v, want the title match and the artist match", found)
 	}
-	if titles[0] != "Nekomata Anthem" {
-		t.Errorf("first suggestion = %q, want the title match ahead of the artist match", titles[0])
+	if found[0].Title != "Nekomata Anthem" {
+		t.Errorf("first suggestion = %+v, want the title match ahead of the artist match", found[0])
+	}
+}
+
+func TestSuggestionsMatchAnywhereAndCarryTheArtist(t *testing.T) {
+	pool := testPool(t)
+	seedSongByArtist(t, pool, "I'll Be Fine", "Rameses B", "rameses b")
+	seedSongByArtist(t, pool, "Fine Line", "Camellia", "camellia")
+	seedSongByArtist(t, pool, "Ghost", "Camellia", "camellia")
+
+	_, found := suggest(t, NewSuggester(pool), "fine")
+	if len(found) != 2 {
+		t.Fatalf("suggestions = %+v, want both titles containing fine", found)
+	}
+	if found[0].Title != "Fine Line" || found[0].Artist != "Camellia" {
+		t.Errorf("first suggestion = %+v, want the title starting with the query and its artist", found[0])
+	}
+	if found[1].Title != "I'll Be Fine" || found[1].Artist != "Rameses B" {
+		t.Errorf("second suggestion = %+v, want the title containing the query later and its artist", found[1])
 	}
 }
