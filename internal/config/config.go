@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -59,16 +60,16 @@ func Load() (Config, error) {
 		AudioCacheMaxBytes:  int64(l.positive("AUDIO_CACHE_MAX_MB", 1024)) << 20,
 		LeadIn:              l.duration("ROUND_LEAD_IN", 1500*time.Millisecond),
 		ClipTokenTTL:        l.duration("CLIP_TOKEN_TTL", 2*time.Minute),
-		ClipTokenSecret:     os.Getenv("CLIP_TOKEN_SECRET"),
+		ClipTokenSecret:     env("CLIP_TOKEN_SECRET"),
 		AllowedOrigins:      l.text("ALLOWED_ORIGINS", "*"),
 		EmptyLobbyGrace:     l.duration("EMPTY_LOBBY_GRACE", time.Minute),
 		MessageRetention:    l.duration("MESSAGE_RETENTION", 30*24*time.Hour),
 		MaintenanceInterval: l.duration("MAINTENANCE_INTERVAL", 24*time.Hour),
-		DiscordClientID:     os.Getenv("DISCORD_CLIENT_ID"),
-		DiscordClientSecret: os.Getenv("DISCORD_CLIENT_SECRET"),
+		DiscordClientID:     env("DISCORD_CLIENT_ID"),
+		DiscordClientSecret: env("DISCORD_CLIENT_SECRET"),
 		DiscordRedirectURL:  l.absoluteURL("DISCORD_REDIRECT_URL"),
 		AuthReturnURLs:      l.absoluteURLList("AUTH_RETURN_URL"),
-		AuthCookieDomain:    os.Getenv("AUTH_COOKIE_DOMAIN"),
+		AuthCookieDomain:    env("AUTH_COOKIE_DOMAIN"),
 		AuthSessionLife:     l.duration("AUTH_SESSION_LIFE", 30*24*time.Hour),
 		AvatarCacheDir:      l.text("AVATAR_CACHE_DIR", "data/avatars"),
 	}
@@ -83,25 +84,37 @@ type loader struct {
 	problems []string
 }
 
+func env(name string) string {
+	return strings.TrimSpace(os.Getenv(name))
+}
+
+func parseReason(err error) string {
+	var parsed *url.Error
+	if errors.As(err, &parsed) {
+		return parsed.Err.Error()
+	}
+	return "could not be parsed"
+}
+
 func (l *loader) reject(format string, args ...any) {
 	l.problems = append(l.problems, fmt.Sprintf(format, args...))
 }
 
 func (l *loader) text(name, fallback string) string {
-	if value := os.Getenv(name); value != "" {
+	if value := env(name); value != "" {
 		return value
 	}
 	return fallback
 }
 
 func (l *loader) databaseURL() string {
-	value := os.Getenv("DATABASE_URL")
+	value := env("DATABASE_URL")
 	switch {
 	case value == "":
 		l.reject("DATABASE_URL is required")
 	default:
 		if _, err := url.Parse(value); err != nil {
-			l.reject("DATABASE_URL is not a valid URL")
+			l.reject("DATABASE_URL is not a valid URL, %s", parseReason(err))
 		}
 	}
 	return value
@@ -119,7 +132,7 @@ func (l *loader) oneOf(name, fallback string, allowed ...string) string {
 }
 
 func (l *loader) boolean(name string, fallback bool) bool {
-	raw := os.Getenv(name)
+	raw := env(name)
 	if raw == "" {
 		return fallback
 	}
@@ -132,7 +145,7 @@ func (l *loader) boolean(name string, fallback bool) bool {
 }
 
 func (l *loader) duration(name string, fallback time.Duration) time.Duration {
-	raw := os.Getenv(name)
+	raw := env(name)
 	if raw == "" {
 		return fallback
 	}
@@ -161,7 +174,7 @@ func (l *loader) addr(name, fallback string) string {
 }
 
 func (l *loader) positive(name string, fallback int) int {
-	raw := os.Getenv(name)
+	raw := env(name)
 	if raw == "" {
 		return fallback
 	}
@@ -174,7 +187,7 @@ func (l *loader) positive(name string, fallback int) int {
 }
 
 func (l *loader) absoluteURL(name string) string {
-	value := os.Getenv(name)
+	value := env(name)
 	if value == "" {
 		return ""
 	}
@@ -187,7 +200,7 @@ func (l *loader) absoluteURL(name string) string {
 
 func (l *loader) absoluteURLList(name string) []string {
 	var list []string
-	for _, entry := range strings.Split(os.Getenv(name), ",") {
+	for _, entry := range strings.Split(env(name), ",") {
 		value := strings.TrimSpace(entry)
 		if value == "" {
 			continue

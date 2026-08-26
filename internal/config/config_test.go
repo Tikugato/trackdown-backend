@@ -86,3 +86,41 @@ func TestLoadRejectsBadIntervals(t *testing.T) {
 		}
 	}
 }
+
+func TestPastedValuesLoseTheirStrayWhitespace(t *testing.T) {
+	t.Setenv("DATABASE_URL", "  postgres://user:pass@localhost:5432/trackdown\r\n")
+	t.Setenv("LOG_LEVEL", "debug\r")
+	t.Setenv("AUDIO_CACHE_MAX_MB", " 8192 ")
+	t.Setenv("CLIP_TOKEN_SECRET", "shhh\n")
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("a value pasted out of a file should still load: %v", err)
+	}
+	if cfg.DatabaseURL != "postgres://user:pass@localhost:5432/trackdown" {
+		t.Errorf("DatabaseURL = %q, want it trimmed", cfg.DatabaseURL)
+	}
+	if cfg.LogLevel != "debug" {
+		t.Errorf("LogLevel = %q, want debug", cfg.LogLevel)
+	}
+	if cfg.AudioCacheMaxBytes != 8192<<20 {
+		t.Errorf("AudioCacheMaxBytes = %d, want 8192 MB", cfg.AudioCacheMaxBytes)
+	}
+	if cfg.ClipTokenSecret != "shhh" {
+		t.Errorf("ClipTokenSecret = %q, want it trimmed so the signing key is stable", cfg.ClipTokenSecret)
+	}
+}
+
+func TestABadDatabaseURLSaysWhyWithoutLeakingIt(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://trackdown:se\rcret@postgres:5432/trackdown")
+	_, err := Load()
+	if err == nil {
+		t.Fatal("expected a control character in the password to be rejected")
+	}
+	if !strings.Contains(err.Error(), "invalid control character") {
+		t.Errorf("error = %v, want it to name the actual parse problem", err)
+	}
+	if strings.Contains(err.Error(), "secret") || strings.Contains(err.Error(), "se\rcret") {
+		t.Errorf("error leaked the password: %v", err)
+	}
+}
