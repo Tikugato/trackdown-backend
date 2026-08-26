@@ -62,6 +62,44 @@ func (p *Picker) Count(ctx context.Context, pools []lobby.PoolPick) (map[string]
 	return counts, rows.Err()
 }
 
+func (p *Picker) Suggest(ctx context.Context, pools []lobby.PoolPick, query string, limit int) ([]lobby.Suggestion, error) {
+	c := &db.Clauses{}
+	pattern, needle := c.Bind(db.LikePattern(query)), c.Bind(query)
+	rows, err := p.pool.Query(ctx, eligibleQuery(c, pools)+`
+		SELECT title, artist
+		FROM (
+			SELECT s.title, a.name AS artist, 0 AS closeness, position(`+needle+` in al.alias_normalized) AS at
+			FROM eligible e
+			JOIN song_alias al ON al.song_id = e.song_id
+			JOIN song s ON s.id = e.song_id
+			JOIN artist a ON a.id = s.artist_id
+			WHERE al.alias_normalized LIKE `+pattern+`
+			UNION ALL
+			SELECT s.title, a.name, 1, position(`+needle+` in a.name_normalized)
+			FROM eligible e
+			JOIN song s ON s.id = e.song_id
+			JOIN artist a ON a.id = s.artist_id
+			WHERE a.name_normalized LIKE `+pattern+`
+		) matched
+		GROUP BY title, artist
+		ORDER BY min(closeness), min(at), title
+		LIMIT `+c.Bind(limit), c.Args()...)
+	if err != nil {
+		return nil, fmt.Errorf("suggest titles: %w", err)
+	}
+	defer rows.Close()
+
+	suggestions := []lobby.Suggestion{}
+	for rows.Next() {
+		var found lobby.Suggestion
+		if err := rows.Scan(&found.Title, &found.Artist); err != nil {
+			return nil, fmt.Errorf("scan suggestion: %w", err)
+		}
+		suggestions = append(suggestions, found)
+	}
+	return suggestions, rows.Err()
+}
+
 func poolClause(c *db.Clauses, pick lobby.PoolPick) []string {
 	filter := pick.Filter
 	parts := []string{"ps.pool_id = " + c.Bind(pick.ID)}

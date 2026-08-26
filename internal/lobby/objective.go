@@ -57,9 +57,15 @@ type Track struct {
 	Objective  Objective
 }
 
+type Suggestion struct {
+	Title  string `json:"title"`
+	Artist string `json:"artist"`
+}
+
 type Picker interface {
 	Pick(ctx context.Context, pools []PoolPick, count int, seed string) ([]Track, error)
 	Count(ctx context.Context, pools []PoolPick) (map[string]int, error)
+	Suggest(ctx context.Context, pools []PoolPick, query string, limit int) ([]Suggestion, error)
 }
 
 type TitleObjective struct {

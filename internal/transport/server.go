@@ -52,7 +52,6 @@ type Deps struct {
 	Friends        Mountable
 	Members        Members
 	Daily          DailyPlayer
-	Suggester      *Suggester
 	Clips          *ClipSigner
 	Registry       *lobby.Registry
 	Audio          ClipCutter
@@ -82,7 +81,7 @@ func NewServer(deps Deps) *http.Server {
 	if deps.Avatars != nil {
 		mux.HandleFunc("GET /avatar/{key}", avatarHandler(deps))
 	}
-	mux.HandleFunc("GET /autocomplete", deps.Suggester.Handle)
+	mux.HandleFunc("GET /autocomplete", suggestHandler(deps))
 	mux.HandleFunc("GET /pools", poolsHandler(deps))
 	mux.HandleFunc("POST /pools/count", poolCountHandler(deps))
 	mux.HandleFunc("GET /pools/{id}/leaderboard", leaderboardHandler(deps))

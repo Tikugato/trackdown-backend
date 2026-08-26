@@ -131,7 +131,6 @@ func run() error {
 		Friends:        social,
 		Members:        identity,
 		Daily:          dailies,
-		Suggester:      transport.NewSuggester(pool),
 		Clips:          clips,
 		Registry:       registry,
 		Audio:          clipStore,

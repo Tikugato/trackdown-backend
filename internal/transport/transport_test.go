@@ -403,6 +403,18 @@ func TestUnknownMessageTypeIsRejectedNotFatal(t *testing.T) {
 	host.await(EventPong)
 }
 
+func (fakePicker) Suggest(_ context.Context, pools []lobby.PoolPick, query string, _ int) ([]lobby.Suggestion, error) {
+	suggestions := []lobby.Suggestion{}
+	for _, pick := range pools {
+		artist := "unfiltered"
+		if !pick.Filter.Empty() {
+			artist = "filtered"
+		}
+		suggestions = append(suggestions, lobby.Suggestion{Title: query + " in " + pick.ID, Artist: artist})
+	}
+	return suggestions, nil
+}
+
 func (fakePicker) Count(_ context.Context, pools []lobby.PoolPick) (map[string]int, error) {
 	counts := map[string]int{}
 	for _, pick := range pools {

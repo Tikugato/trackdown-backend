@@ -37,8 +37,12 @@ func filteredCatalogue() []RankedMap {
 
 func filteredPool(t *testing.T) (*pgxpool.Pool, *Picker, string) {
 	t.Helper()
+	return syncedPool(t, filteredCatalogue())
+}
+
+func syncedPool(t *testing.T, catalogue []RankedMap) (*pgxpool.Pool, *Picker, string) {
+	t.Helper()
 	pool := testPool(t)
-	catalogue := filteredCatalogue()
 	source := &fakeSource{kind: "accsaber", maps: &catalogue, pageSize: 100}
 	if _, err := syncerFor(t, pool, source).Reconcile(context.Background()); err != nil {
 		t.Fatalf("reconcile: %v", err)
@@ -166,5 +170,71 @@ func TestPoolsReportRatingSpreadAndCategories(t *testing.T) {
 	}
 	if strings.Join(categories, ",") != "standard_acc,tech_acc,true_acc" {
 		t.Errorf("categories = %v", categories)
+	}
+}
+
+func suggestionCatalogue() []RankedMap {
+	anthem := testMap(1)
+	anthem.Title = "Nekomata Anthem"
+	anthem.Artist = "Someone Else"
+	zebra := testMap(2)
+	zebra.Title = "Zebra"
+	zebra.Artist = "Nekomata"
+	fine := testMap(3)
+	fine.Title = "I'll Be Fine"
+	fine.Artist = "Rameses B"
+	line := testMap(4)
+	line.Title = "Fine Line"
+	line.Artist = "Nekomata"
+	return []RankedMap{anthem, zebra, fine, line}
+}
+
+func suggested(t *testing.T, picker *Picker, picks []lobby.PoolPick, query string, limit int) string {
+	t.Helper()
+	found, err := picker.Suggest(context.Background(), picks, query, limit)
+	if err != nil {
+		t.Fatalf("suggest %q: %v", query, err)
+	}
+	labels := make([]string, 0, len(found))
+	for _, suggestion := range found {
+		labels = append(labels, suggestion.Title+" by "+suggestion.Artist)
+	}
+	return strings.Join(labels, ",")
+}
+
+func TestSuggestionsRankTitlesBeforeArtistsThenByPosition(t *testing.T) {
+	_, picker, poolID := syncedPool(t, suggestionCatalogue())
+	picks := []lobby.PoolPick{{ID: poolID}}
+
+	if got := suggested(t, picker, picks, "nekomata", 10); got != "Nekomata Anthem by Someone Else,Fine Line by Nekomata,Zebra by Nekomata" {
+		t.Errorf("suggestions = %q, want the title match first and the artist matches sorted by title", got)
+	}
+	if got := suggested(t, picker, picks, "fine", 10); got != "Fine Line by Nekomata,I'll Be Fine by Rameses B" {
+		t.Errorf("suggestions = %q, want the earlier match first", got)
+	}
+	if got := suggested(t, picker, picks, "nekomata", 2); got != "Nekomata Anthem by Someone Else,Fine Line by Nekomata" {
+		t.Errorf("suggestions = %q, want the limit honoured", got)
+	}
+	if got := suggested(t, picker, picks, "zzzz", 10); got != "" {
+		t.Errorf("suggestions = %q, want nothing", got)
+	}
+}
+
+func TestSuggestionsStayInsideThePickedPoolsAndFilters(t *testing.T) {
+	pool, picker, accPool := filteredPool(t)
+	ghost := testMap(9)
+	ghost.Title = "Ghost"
+	ghost.Artist = "Camellia"
+	elsewhere := []RankedMap{ghost}
+	if _, err := syncerFor(t, pool, &fakeSource{kind: "scoresaber", maps: &elsewhere, pageSize: 100}).Reconcile(context.Background()); err != nil {
+		t.Fatalf("scoresaber reconcile: %v", err)
+	}
+	four := 4.0
+
+	if got := suggested(t, picker, []lobby.PoolPick{{ID: accPool}}, "camellia", 10); got != "Low by Camellia,Mid by Camellia" {
+		t.Errorf("suggestions = %q, want only the picked pool's songs", got)
+	}
+	if got := suggested(t, picker, []lobby.PoolPick{{ID: accPool, Filter: lobby.PoolFilter{RatingMax: &four}}}, "camellia", 10); got != "Low by Camellia" {
+		t.Errorf("suggestions = %q, want the pool filter applied", got)
 	}
 }

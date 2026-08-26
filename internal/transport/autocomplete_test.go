@@ -6,7 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"slices"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -14,119 +14,82 @@ import (
 
 	"github.com/tikugato/trackdown-backend/internal/db"
 	"github.com/tikugato/trackdown-backend/internal/dbtest"
+	"github.com/tikugato/trackdown-backend/internal/lobby"
 )
 
 func testPool(t *testing.T) *pgxpool.Pool {
 	return dbtest.Pool(t, "transport")
 }
 
-func seedSong(t *testing.T, pool *pgxpool.Pool, title string, aliases ...string) {
-	t.Helper()
-	ctx := context.Background()
-	artistID := db.NewID()
-	songID := db.NewID()
-	_, err := pool.Exec(ctx, `INSERT INTO artist (id, name, name_normalized) VALUES ($1, $2, $3)`, artistID, "Camellia", "camellia-"+songID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = pool.Exec(ctx, `
-		INSERT INTO song (id, audio_hash, title, artist_id, duration_ms)
-		VALUES ($1, $2, $3, $4, 180000)`, songID, songID, title, artistID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, alias := range aliases {
-		_, err := pool.Exec(ctx, `
-			INSERT INTO song_alias (id, song_id, alias_normalized, source) VALUES ($1, $2, $3, 'title')`,
-			db.NewID(), songID, alias)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-func suggest(t *testing.T, suggester *Suggester, query string) (int, []db.Suggestion) {
+func suggest(t *testing.T, deps Deps, rawQuery string) (int, []lobby.Suggestion) {
 	t.Helper()
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/autocomplete?q="+query, nil)
+	request := httptest.NewRequest(http.MethodGet, "/autocomplete?"+rawQuery, nil)
 	request.RemoteAddr = "203.0.113.7:5000"
-	suggester.Handle(recorder, request)
+	suggestHandler(deps)(recorder, request)
 
 	body, _ := io.ReadAll(recorder.Body)
 	if recorder.Code != http.StatusOK {
 		return recorder.Code, nil
 	}
-	var suggestions []db.Suggestion
+	var suggestions []lobby.Suggestion
 	if err := json.Unmarshal(body, &suggestions); err != nil {
 		t.Fatalf("decode suggestions %q: %v", body, err)
 	}
 	return recorder.Code, suggestions
 }
 
-func titlesOf(suggestions []db.Suggestion) []string {
-	titles := make([]string, 0, len(suggestions))
-	for _, found := range suggestions {
-		titles = append(titles, found.Title)
-	}
-	return titles
+func suggestDeps() Deps {
+	return Deps{Hub: &Hub{picker: fakePicker{}}, Log: quiet()}
 }
 
-func TestAutocompleteNeedsThreeCharactersAndMatchesAliases(t *testing.T) {
-	pool := testPool(t)
-	seedSong(t, pool, "Blackmagik Blazing", "blackmagik blazing")
-	seedSong(t, pool, "Black Rover", "black rover")
-	seedSong(t, pool, "Ghost", "ghost")
-
-	if _, titles := suggest(t, NewSuggester(pool), "bl"); len(titles) != 0 {
-		t.Errorf("two characters returned %v, want nothing", titles)
+func TestAutocompleteNeedsThreeCharactersAndAPool(t *testing.T) {
+	poolID := db.NewID()
+	scoped := url.Values{"q": {"bl"}, "pools": {poolID}}
+	if _, found := suggest(t, suggestDeps(), scoped.Encode()); len(found) != 0 {
+		t.Errorf("two characters returned %v, want nothing", found)
 	}
-
-	_, found := suggest(t, NewSuggester(pool), "bla")
-	titles := titlesOf(found)
-	if len(titles) != 2 {
-		t.Fatalf("three characters returned %v, want both Black titles", titles)
+	scoped.Set("q", "bla")
+	_, found := suggest(t, suggestDeps(), scoped.Encode())
+	if len(found) != 1 || found[0].Title != "bla in "+poolID {
+		t.Errorf("suggestions = %+v, want the query looked up inside the named pool", found)
 	}
-	if titles[0] != "Black Rover" || titles[1] != "Blackmagik Blazing" {
-		t.Errorf("suggestions = %v, want them sorted by title", titles)
+	if status, _ := suggest(t, suggestDeps(), "q=bla"); status != http.StatusBadRequest {
+		t.Errorf("no pools returned %d, want 400 so nothing outside a pool is ever suggested", status)
 	}
-
-	_, exact := suggest(t, NewSuggester(pool), "ghost")
-	if len(exact) != 1 || exact[0].Title != "Ghost" {
-		t.Errorf("suggestions = %v, want just Ghost", exact)
+	if status, _ := suggest(t, suggestDeps(), "q=bla&pools=not-an-id"); status != http.StatusBadRequest {
+		t.Errorf("a bad pool id returned %d, want 400", status)
 	}
+}
 
-	_, none := suggest(t, NewSuggester(pool), "zzzz")
-	if len(none) != 0 {
-		t.Errorf("suggestions = %v, want nothing", none)
+func TestAutocompleteCarriesTheLobbyFilters(t *testing.T) {
+	poolID := db.NewID()
+	scoped := url.Values{"q": {"ghost"}, "pools": {poolID}, "filters": {`{"` + poolID + `":{"rating_min":7}}`}}
+	_, found := suggest(t, suggestDeps(), scoped.Encode())
+	if len(found) != 1 || found[0].Artist != "filtered" {
+		t.Errorf("suggestions = %+v, want the pool filter applied", found)
+	}
+	scoped.Set("filters", "nope")
+	if status, _ := suggest(t, suggestDeps(), scoped.Encode()); status != http.StatusBadRequest {
+		t.Errorf("broken filters returned %d, want 400", status)
 	}
 }
 
 func TestAutocompleteIsRateLimited(t *testing.T) {
-	pool := testPool(t)
-	seedSong(t, pool, "Ghost", "ghost")
-	suggester := NewSuggester(pool)
-
+	handler := suggestHandler(suggestDeps())
 	limited := false
 	for range suggestionsPer + 5 {
-		if status, _ := suggest(t, suggester, "gho"); status == http.StatusTooManyRequests {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/autocomplete?q=gho&pools="+db.NewID(), nil)
+		request.RemoteAddr = "203.0.113.7:5000"
+		handler(recorder, request)
+		if recorder.Code == http.StatusTooManyRequests {
 			limited = true
 			break
 		}
 	}
 	if !limited {
 		t.Errorf("never rate limited after %d requests from one address", suggestionsPer+5)
-	}
-}
-
-func TestAutocompleteNeverReturnsTheWholeLibrary(t *testing.T) {
-	pool := testPool(t)
-	for i := range maxSuggestions + 15 {
-		title := "Song Number " + string(rune('A'+i))
-		seedSong(t, pool, title, "song number "+string(rune('a'+i)))
-	}
-	_, titles := suggest(t, NewSuggester(pool), "song")
-	if len(titles) > maxSuggestions {
-		t.Errorf("returned %d suggestions, want at most %d", len(titles), maxSuggestions)
 	}
 }
 
@@ -258,84 +221,5 @@ func TestLeaderboardExcludesGuestsAndThinSamples(t *testing.T) {
 		if entry.Name == "TooFewRounds" {
 			t.Errorf("a player with 5 rounds appeared despite the %d round minimum", 30)
 		}
-	}
-}
-
-func seedSongByArtist(t *testing.T, pool *pgxpool.Pool, title, artist, artistNormalized string) {
-	t.Helper()
-	ctx := context.Background()
-	songID := db.NewID()
-	var artistID string
-	err := pool.QueryRow(ctx, `
-		INSERT INTO artist (id, name, name_normalized) VALUES ($1, $2, $3)
-		ON CONFLICT (name_normalized) DO UPDATE SET name = EXCLUDED.name
-		RETURNING id`, db.NewID(), artist, artistNormalized).Scan(&artistID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = pool.Exec(ctx, `
-		INSERT INTO song (id, audio_hash, title, artist_id, duration_ms)
-		VALUES ($1, $2, $3, $4, 180000)`, songID, songID, title, artistID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = pool.Exec(ctx, `
-		INSERT INTO song_alias (id, song_id, alias_normalized, source) VALUES ($1, $2, $3, 'title')`,
-		db.NewID(), songID, strings.ToLower(title))
-	if err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestTypingAnArtistSuggestsTheirTitles(t *testing.T) {
-	pool := testPool(t)
-	seedSongByArtist(t, pool, "Big Daddy", "USAO", "usao")
-	seedSongByArtist(t, pool, "Chariot", "USAO", "usao")
-	seedSongByArtist(t, pool, "Ghost", "Camellia", "camellia")
-
-	_, found := suggest(t, NewSuggester(pool), "usao")
-	titles := titlesOf(found)
-	if len(titles) != 2 {
-		t.Fatalf("suggestions for an artist = %v, want both of their titles", titles)
-	}
-	for _, wanted := range []string{"Big Daddy", "Chariot"} {
-		if !slices.Contains(titles, wanted) {
-			t.Errorf("suggestions %v are missing %q", titles, wanted)
-		}
-	}
-	if slices.Contains(titles, "Ghost") {
-		t.Error("a different artist's title showed up")
-	}
-}
-
-func TestATitleMatchOutranksAnArtistMatch(t *testing.T) {
-	pool := testPool(t)
-	seedSongByArtist(t, pool, "Zebra", "Nekomata", "nekomata")
-	seedSongByArtist(t, pool, "Nekomata Anthem", "Someone Else", "someone else")
-
-	_, found := suggest(t, NewSuggester(pool), "nekomata")
-	if len(found) != 2 {
-		t.Fatalf("suggestions = %+v, want the title match and the artist match", found)
-	}
-	if found[0].Title != "Nekomata Anthem" {
-		t.Errorf("first suggestion = %+v, want the title match ahead of the artist match", found[0])
-	}
-}
-
-func TestSuggestionsMatchAnywhereAndCarryTheArtist(t *testing.T) {
-	pool := testPool(t)
-	seedSongByArtist(t, pool, "I'll Be Fine", "Rameses B", "rameses b")
-	seedSongByArtist(t, pool, "Fine Line", "Camellia", "camellia")
-	seedSongByArtist(t, pool, "Ghost", "Camellia", "camellia")
-
-	_, found := suggest(t, NewSuggester(pool), "fine")
-	if len(found) != 2 {
-		t.Fatalf("suggestions = %+v, want both titles containing fine", found)
-	}
-	if found[0].Title != "Fine Line" || found[0].Artist != "Camellia" {
-		t.Errorf("first suggestion = %+v, want the title starting with the query and its artist", found[0])
-	}
-	if found[1].Title != "I'll Be Fine" || found[1].Artist != "Rameses B" {
-		t.Errorf("second suggestion = %+v, want the title containing the query later and its artist", found[1])
 	}
 }

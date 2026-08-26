@@ -79,6 +79,10 @@ func (p seededPicker) Count(_ context.Context, pools []lobby.PoolPick) (map[stri
 	return counts, nil
 }
 
+func (p seededPicker) Suggest(_ context.Context, _ []lobby.PoolPick, _ string, _ int) ([]lobby.Suggestion, error) {
+	return nil, nil
+}
+
 func (p seededPicker) Pick(_ context.Context, _ []lobby.PoolPick, count int, _ string) ([]lobby.Track, error) {
 	tracks := make([]lobby.Track, 0, count)
 	for i := range min(count, len(p.seeded.songIDs)) {

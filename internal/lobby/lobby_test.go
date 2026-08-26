@@ -24,6 +24,10 @@ func (p fakePicker) Count(_ context.Context, pools []PoolPick) (map[string]int, 
 	return counts, nil
 }
 
+func (p fakePicker) Suggest(_ context.Context, _ []PoolPick, _ string, _ int) ([]Suggestion, error) {
+	return nil, nil
+}
+
 func (p fakePicker) Pick(_ context.Context, _ []PoolPick, want int, _ string) ([]Track, error) {
 	total := p.count
 	if total == 0 {

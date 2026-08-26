@@ -3,14 +3,15 @@ package transport
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/tikugato/trackdown-backend/internal/db"
+	"github.com/tikugato/trackdown-backend/internal/lobby"
 	"github.com/tikugato/trackdown-backend/internal/matching"
 )
 
@@ -22,34 +23,51 @@ const (
 	suggestionWindow = time.Second
 )
 
-type Suggester struct {
-	pool    *pgxpool.Pool
-	limiter *limiter
+func suggestHandler(deps Deps) http.HandlerFunc {
+	suggesting := newLimiter(suggestionsPer, suggestionWindow)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !suggesting.allow(clientKey(r)) {
+			http.Error(w, "slow down", http.StatusTooManyRequests)
+			return
+		}
+		picks, err := suggestScope(r.URL.Query())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		query := matching.Normalize(r.URL.Query().Get("q"))
+		if len([]rune(query)) < minQueryRunes {
+			writeJSON(w, http.StatusOK, []lobby.Suggestion{})
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), lookupBudget)
+		defer cancel()
+
+		suggestions, err := deps.Hub.picker.Suggest(ctx, picks, query, maxSuggestions)
+		if err != nil {
+			deps.Log.ErrorContext(ctx, "could not suggest titles", "error", err)
+			http.Error(w, "lookup failed", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, suggestions)
+	}
 }
 
-func NewSuggester(pool *pgxpool.Pool) *Suggester {
-	return &Suggester{pool: pool, limiter: newLimiter(suggestionsPer, suggestionWindow)}
-}
-
-func (s *Suggester) Handle(w http.ResponseWriter, r *http.Request) {
-	if !s.limiter.allow(clientKey(r)) {
-		http.Error(w, "slow down", http.StatusTooManyRequests)
-		return
-	}
-	query := matching.Normalize(r.URL.Query().Get("q"))
-	if len([]rune(query)) < minQueryRunes {
-		writeJSON(w, http.StatusOK, []string{})
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), lookupBudget)
-	defer cancel()
-
-	suggestions, err := db.SuggestTitles(ctx, s.pool, query, maxSuggestions)
+func suggestScope(query url.Values) ([]lobby.PoolPick, error) {
+	poolIDs, err := idList(query.Get(poolsKey))
 	if err != nil {
-		http.Error(w, "lookup failed", http.StatusInternalServerError)
-		return
+		return nil, fmt.Errorf("pools: %w", err)
 	}
-	writeJSON(w, http.StatusOK, suggestions)
+	if len(poolIDs) == 0 {
+		return nil, errors.New("pools must name at least one pool")
+	}
+	var filters map[string]lobby.PoolFilter
+	if raw := query.Get(filtersKey); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &filters); err != nil {
+			return nil, errors.New("filters must be the settings filters object as JSON")
+		}
+	}
+	return lobby.PicksFor(poolIDs, filters)
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
