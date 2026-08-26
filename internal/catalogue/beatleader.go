@@ -85,12 +85,13 @@ func (m beatLeaderMap) ranked() (RankedMap, bool) {
 }
 
 type BeatLeaderClient struct {
+	beatSaber
 	client  *politeClient
 	baseURL string
 }
 
-func NewBeatLeaderClient(userAgent string, minInterval time.Duration) *BeatLeaderClient {
-	return &BeatLeaderClient{client: newPoliteClient(userAgent, minInterval), baseURL: beatLeaderBaseURL}
+func NewBeatLeaderClient(beatSaver *BeatSaverClient, userAgent string, minInterval time.Duration) *BeatLeaderClient {
+	return &BeatLeaderClient{beatSaber: beatSaber{beatSaver}, client: newPoliteClient(userAgent, minInterval), baseURL: beatLeaderBaseURL}
 }
 
 func (c *BeatLeaderClient) Kind() string { return beatLeaderKind }

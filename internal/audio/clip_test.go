@@ -67,6 +67,8 @@ type urlResolver struct{ url string }
 
 func (r urlResolver) DownloadURL(context.Context, string) (string, error) { return r.url, nil }
 
+func (urlResolver) Retained() bool { return true }
+
 func tagsOf(t *testing.T, path string) map[string]string {
 	t.Helper()
 	out, err := exec.Command("ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", path).Output()
@@ -115,13 +117,13 @@ func TestIngestStripsMetadataAndClipStaysInMemory(t *testing.T) {
 	defer server.Close()
 
 	cache := t.TempDir()
-	store, err := NewStore(cache, 1<<30, urlResolver{server.URL}, newRecorder(), "test", quietLog())
+	store, err := NewStore(testConfig(cache, 1<<30), map[string]Resolver{testSource: urlResolver{server.URL}}, newRecorder(), quietLog())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	started := time.Now()
-	clip, err := store.Clip(ctx, "AAAA1111", 5*time.Second, 5*time.Second)
+	clip, err := store.Clip(ctx, testSource, "AAAA1111", 5*time.Second, 5*time.Second)
 	if err != nil {
 		t.Fatalf("first clip: %v", err)
 	}
@@ -134,14 +136,14 @@ func TestIngestStripsMetadataAndClipStaysInMemory(t *testing.T) {
 		t.Errorf("clip is not an Ogg stream, starts with %q", clip[:min(4, len(clip))])
 	}
 
-	cachedPath := store.pathFor("aaaa1111")
+	cachedPath := store.retained.pathFor("aaaa1111")
 	if tags := tagsOf(t, cachedPath); tags["title"] != "" {
 		t.Errorf("cached audio still carries metadata: %v", tags)
 	}
 
 	before := listing(t, cache)
 	started = time.Now()
-	again, err := store.Clip(ctx, "AAAA1111", 12*time.Second, 5*time.Second)
+	again, err := store.Clip(ctx, testSource, "AAAA1111", 12*time.Second, 5*time.Second)
 	if err != nil {
 		t.Fatalf("second clip: %v", err)
 	}
@@ -173,7 +175,9 @@ func listing(t *testing.T, dir string) []string {
 	}
 	var names []string
 	for _, file := range found {
-		names = append(names, file.Name())
+		if !file.IsDir() {
+			names = append(names, file.Name())
+		}
 	}
 	return names
 }
@@ -192,15 +196,15 @@ func TestClipIsCutOnceAndHeldForTheRound(t *testing.T) {
 	}))
 	defer server.Close()
 
-	store, err := NewStore(t.TempDir(), 1<<30, urlResolver{server.URL}, newRecorder(), "test", quietLog())
+	store, err := NewStore(testConfig(t.TempDir(), 1<<30), map[string]Resolver{testSource: urlResolver{server.URL}}, newRecorder(), quietLog())
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.Clip(ctx, "AAAA1111", 5*time.Second, 5*time.Second)
+	first, err := store.Clip(ctx, testSource, "AAAA1111", 5*time.Second, 5*time.Second)
 	if err != nil {
 		t.Fatalf("first clip: %v", err)
 	}
-	second, err := store.Clip(ctx, "AAAA1111", 5*time.Second, 5*time.Second)
+	second, err := store.Clip(ctx, testSource, "AAAA1111", 5*time.Second, 5*time.Second)
 	if err != nil {
 		t.Fatalf("second clip: %v", err)
 	}
@@ -208,7 +212,7 @@ func TestClipIsCutOnceAndHeldForTheRound(t *testing.T) {
 		t.Error("two players fetching the same round's clip got different bytes, it should be cut once and held")
 	}
 
-	elsewhere, err := store.Clip(ctx, "AAAA1111", 12*time.Second, 5*time.Second)
+	elsewhere, err := store.Clip(ctx, testSource, "AAAA1111", 12*time.Second, 5*time.Second)
 	if err != nil {
 		t.Fatalf("clip at another offset: %v", err)
 	}
@@ -238,7 +242,7 @@ func TestClipIsCutToTheRequestedLength(t *testing.T) {
 	}))
 	defer server.Close()
 
-	store, err := NewStore(t.TempDir(), 1<<30, urlResolver{server.URL}, newRecorder(), "test", quietLog())
+	store, err := NewStore(testConfig(t.TempDir(), 1<<30), map[string]Resolver{testSource: urlResolver{server.URL}}, newRecorder(), quietLog())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +250,7 @@ func TestClipIsCutToTheRequestedLength(t *testing.T) {
 	wanted := 100 * time.Millisecond
 	for step := range 20 {
 		offset := 3*time.Second + time.Duration(step)*730*time.Millisecond
-		clip, err := store.Clip(ctx, "AAAA1111", offset, wanted)
+		clip, err := store.Clip(ctx, testSource, "AAAA1111", offset, wanted)
 		if err != nil {
 			t.Fatalf("clip at %s: %v", offset, err)
 		}

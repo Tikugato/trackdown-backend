@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 	"time"
 
@@ -250,6 +251,41 @@ func TestHintsAreIdempotent(t *testing.T) {
 			t.Error("the same hint was revealed twice")
 		}
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestSolvedPlayersCannotRevealHints(t *testing.T) {
+	ctx := context.Background()
+	alice := Player{ID: "alice", Name: "Alice"}
+	bob := Player{ID: "bob", Name: "Bob"}
+	made, events := newTestLobby(t, Race, 1, alice, bob)
+
+	if err := made.Start(ctx, alice.ID, fakePicker{count: 1}, ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitFor[RoundStarted](t, events)
+
+	if _, err := made.Guess(ctx, alice.ID, "song 1"); err != nil {
+		t.Fatalf("alice guess: %v", err)
+	}
+	if err := made.Hint(ctx, alice.ID, "bpm"); err != nil {
+		t.Fatalf("hint: %v", err)
+	}
+
+	var log []HintRecord
+	inspect(t, made, func(l *Lobby) {
+		log = slices.Clone(l.round.hintLog)
+	})
+	if len(log) != 0 {
+		t.Errorf("hint log = %+v, want nothing revealed after alice already had it", log)
+	}
+
+	if err := made.Hint(ctx, bob.ID, "bpm"); err != nil {
+		t.Fatalf("bob hint: %v", err)
+	}
+	revealed := waitFor[HintRevealed](t, events)
+	if revealed.Requested != bob.ID {
+		t.Errorf("hint requested by %q, want bob who is still guessing", revealed.Requested)
 	}
 }
 

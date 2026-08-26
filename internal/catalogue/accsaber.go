@@ -101,12 +101,13 @@ func rankedMoment(m RankedMap) time.Time {
 }
 
 type AccSaberClient struct {
+	beatSaber
 	client  *politeClient
 	baseURL string
 }
 
-func NewAccSaberClient(userAgent string, minInterval time.Duration) *AccSaberClient {
-	return &AccSaberClient{client: newPoliteClient(userAgent, minInterval), baseURL: accSaberBaseURL}
+func NewAccSaberClient(beatSaver *BeatSaverClient, userAgent string, minInterval time.Duration) *AccSaberClient {
+	return &AccSaberClient{beatSaber: beatSaber{beatSaver}, client: newPoliteClient(userAgent, minInterval), baseURL: accSaberBaseURL}
 }
 
 func (c *AccSaberClient) Kind() string { return accSaberKind }

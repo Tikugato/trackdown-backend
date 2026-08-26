@@ -21,14 +21,15 @@ const (
 
 type Resolver interface {
 	DownloadURL(ctx context.Context, hash string) (string, error)
+	Retained() bool
 }
 
 type ingester struct {
-	resolver  Resolver
+	resolvers map[string]Resolver
 	userAgent string
 	client    *http.Client
 	semaphore chan struct{}
-	fetch     func(ctx context.Context, hash, destination string) error
+	fetch     func(ctx context.Context, source, hash, destination string) error
 
 	mu       sync.Mutex
 	inFlight map[string]*call
@@ -39,9 +40,9 @@ type call struct {
 	err  error
 }
 
-func newIngester(resolver Resolver, userAgent string) *ingester {
+func newIngester(resolvers map[string]Resolver, userAgent string) *ingester {
 	made := &ingester{
-		resolver:  resolver,
+		resolvers: resolvers,
 		userAgent: userAgent,
 		client:    &http.Client{Timeout: downloadTimeout},
 		semaphore: make(chan struct{}, ingestConcurrency),
@@ -51,7 +52,7 @@ func newIngester(resolver Resolver, userAgent string) *ingester {
 	return made
 }
 
-func (i *ingester) once(ctx context.Context, hash, destination string) error {
+func (i *ingester) once(ctx context.Context, source, hash, destination string) error {
 	i.mu.Lock()
 	if existing, running := i.inFlight[hash]; running {
 		i.mu.Unlock()
@@ -66,7 +67,7 @@ func (i *ingester) once(ctx context.Context, hash, destination string) error {
 	i.inFlight[hash] = pending
 	i.mu.Unlock()
 
-	pending.err = i.bounded(ctx, hash, destination)
+	pending.err = i.bounded(ctx, source, hash, destination)
 	close(pending.done)
 
 	i.mu.Lock()
@@ -75,18 +76,22 @@ func (i *ingester) once(ctx context.Context, hash, destination string) error {
 	return pending.err
 }
 
-func (i *ingester) bounded(ctx context.Context, hash, destination string) error {
+func (i *ingester) bounded(ctx context.Context, source, hash, destination string) error {
 	select {
 	case i.semaphore <- struct{}{}:
 		defer func() { <-i.semaphore }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	return i.fetch(ctx, hash, destination)
+	return i.fetch(ctx, source, hash, destination)
 }
 
-func (i *ingester) downloadAndTranscode(ctx context.Context, hash, destination string) error {
-	url, err := i.resolver.DownloadURL(ctx, hash)
+func (i *ingester) downloadAndTranscode(ctx context.Context, source, hash, destination string) error {
+	resolver, ok := i.resolvers[source]
+	if !ok {
+		return fmt.Errorf("no audio upstream for source %q", source)
+	}
+	url, err := resolver.DownloadURL(ctx, hash)
 	if err != nil {
 		return err
 	}
@@ -100,12 +105,12 @@ func (i *ingester) downloadAndTranscode(ctx context.Context, hash, destination s
 	if err := i.download(ctx, url, archivePath); err != nil {
 		return err
 	}
-	source, err := extractAudio(archivePath, work)
+	extracted, err := extractAudio(archivePath, work)
 	if err != nil {
 		return err
 	}
 	staged := destination + ".partial"
-	if err := transcode(ctx, source, staged); err != nil {
+	if err := transcode(ctx, extracted, staged); err != nil {
 		os.Remove(staged)
 		return err
 	}
@@ -137,19 +142,27 @@ func extractAudio(archivePath, work string) (string, error) {
 	}
 	defer reader.Close()
 
-	for _, file := range reader.File {
-		if !isAudio(file.Name) {
-			continue
-		}
-		opened, err := file.Open()
-		if err != nil {
-			return "", fmt.Errorf("read audio from zip: %w", err)
-		}
-		defer opened.Close()
-		destination := filepath.Join(work, "source"+strings.ToLower(filepath.Ext(file.Name)))
-		return destination, writeFile(destination, io.LimitReader(opened, maxZipBytes))
+	chosen := largestAudio(reader.File)
+	if chosen == nil {
+		return "", fmt.Errorf("no audio track inside the map zip")
 	}
-	return "", fmt.Errorf("no audio track inside the map zip")
+	opened, err := chosen.Open()
+	if err != nil {
+		return "", fmt.Errorf("read audio from zip: %w", err)
+	}
+	defer opened.Close()
+	destination := filepath.Join(work, "source"+strings.ToLower(filepath.Ext(chosen.Name)))
+	return destination, writeFile(destination, io.LimitReader(opened, maxZipBytes))
+}
+
+func largestAudio(files []*zip.File) *zip.File {
+	var chosen *zip.File
+	for _, file := range files {
+		if isAudio(file.Name) && (chosen == nil || file.UncompressedSize64 > chosen.UncompressedSize64) {
+			chosen = file
+		}
+	}
+	return chosen
 }
 
 func writeFile(destination string, source io.Reader) error {

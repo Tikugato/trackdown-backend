@@ -47,7 +47,7 @@ func fakeScoreSaber(t *testing.T, catalogue []ScoreSaberMap, pageSize int) (*Sco
 	}))
 	t.Cleanup(server.Close)
 
-	client := NewScoreSaberClient("test", 0)
+	client := NewScoreSaberClient(nil, "test", 0)
 	client.baseURL = server.URL
 	return client, &requests
 }
@@ -239,7 +239,7 @@ func TestScoreSaberRatingReadsOneMapLive(t *testing.T) {
 		json.NewEncoder(w).Encode(rankedMap(12, true))
 	}))
 	t.Cleanup(server.Close)
-	client := NewScoreSaberClient("test", 0)
+	client := NewScoreSaberClient(nil, "test", 0)
 	client.baseURL = server.URL
 
 	found, err := client.Rating(context.Background(), MapRef{Hash: "abc", ExternalID: "12"})

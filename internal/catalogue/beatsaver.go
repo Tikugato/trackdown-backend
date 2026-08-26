@@ -120,6 +120,8 @@ func (c *BeatSaverClient) DownloadURL(ctx context.Context, hash string) (string,
 	return url, nil
 }
 
+func (c *BeatSaverClient) Retained() bool { return true }
+
 func (m BeatSaverMap) versionFor(hash string) BeatSaverVersion {
 	for _, version := range m.Versions {
 		if strings.EqualFold(version.Hash, hash) {

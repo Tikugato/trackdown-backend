@@ -32,7 +32,6 @@ type ResultRecord struct {
 	NearMisses   int
 	Points       int
 	Placement    int
-	Hints        int
 	SkipVoted    bool
 	Speed        float64
 }
@@ -177,7 +176,6 @@ func (l *Lobby) results() []ResultRecord {
 			NearMisses:   l.round.near[id],
 			Points:       l.round.points[id],
 			Placement:    l.round.places[id],
-			Hints:        l.round.hintsBy[id],
 			SkipVoted:    l.round.skips[id],
 			Speed:        l.speedOf(correct, solved),
 		})

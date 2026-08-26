@@ -13,7 +13,7 @@ import (
 )
 
 type Warmer interface {
-	Warm(ctx context.Context, hash string) error
+	Warm(ctx context.Context, source, hash string) error
 }
 
 type Picker struct {
@@ -136,7 +136,7 @@ func (p *Picker) warm(ctx context.Context, tracks []lobby.Track) {
 		if ctx.Err() != nil {
 			return
 		}
-		p.audio.Warm(ctx, track.AudioHash)
+		p.audio.Warm(ctx, track.Source, track.AudioHash)
 	}
 }
 
@@ -172,7 +172,7 @@ func (p *Picker) RatingHint(ctx context.Context, track lobby.Track) (lobby.Hint,
 }
 
 func (p *Picker) trackFor(found playable, pooled bool) lobby.Track {
-	sourceName, sourceURL := sourceFor(found)
+	sourceName, sourceURL := p.linkFor(found)
 	return lobby.Track{
 		SongID:     found.songID,
 		PoolID:     found.poolID,
@@ -216,9 +216,10 @@ func hintsFor(found playable, pooled bool) []lobby.Hint {
 	return hints
 }
 
-func sourceFor(found playable) (string, string) {
-	if found.beatSaver == "" {
+func (p *Picker) linkFor(found playable) (string, string) {
+	source, ok := p.sources[found.source]
+	if !ok {
 		return "", ""
 	}
-	return "BeatSaver", "https://beatsaver.com/maps/" + found.beatSaver
+	return source.Link(MapRef{Hash: found.audioHash, ExternalID: found.externalID, BeatSaverID: found.beatSaver})
 }

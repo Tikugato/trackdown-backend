@@ -51,6 +51,22 @@ func (f *fakeResolver) DownloadURL(_ context.Context, hash string) (string, erro
 	return "https://example.invalid/" + hash, nil
 }
 
+func (f *fakeResolver) Retained() bool { return true }
+
+type transientResolver struct{}
+
+func (transientResolver) DownloadURL(_ context.Context, hash string) (string, error) {
+	return "https://example.invalid/" + hash, nil
+}
+
+func (transientResolver) Retained() bool { return false }
+
+const testSource = "test"
+
+func testConfig(dir string, maxBytes int64) Config {
+	return Config{Dir: dir, MaxBytes: maxBytes, TransientMaxBytes: 200, UserAgent: "test"}
+}
+
 func quietLog() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
@@ -58,12 +74,13 @@ func quietLog() *slog.Logger {
 func storeWithFakeIngest(t *testing.T, maxBytes int64, size int, delay time.Duration) (*Store, *fakeRecorder, *atomic.Int64, *atomic.Int64) {
 	t.Helper()
 	recorder := newRecorder()
-	store, err := NewStore(t.TempDir(), maxBytes, &fakeResolver{}, recorder, "test", quietLog())
+	upstreams := map[string]Resolver{testSource: &fakeResolver{}, "transient": transientResolver{}}
+	store, err := NewStore(testConfig(t.TempDir(), maxBytes), upstreams, recorder, quietLog())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
 	var fetches, peak, running atomic.Int64
-	store.ingester.fetch = func(_ context.Context, _, destination string) error {
+	store.ingester.fetch = func(_ context.Context, _, _, destination string) error {
 		fetches.Add(1)
 		active := running.Add(1)
 		for {
@@ -84,7 +101,7 @@ func TestEvictsLeastRecentlyUsedOverTheCap(t *testing.T) {
 	ctx := context.Background()
 
 	for _, hash := range []string{"aaaa", "bbbb", "cccc"} {
-		if _, err := store.ensure(ctx, hash); err != nil {
+		if _, err := store.ensure(ctx, testSource, hash); err != nil {
 			t.Fatalf("ensure %s: %v", hash, err)
 		}
 		time.Sleep(2 * time.Millisecond)
@@ -93,11 +110,11 @@ func TestEvictsLeastRecentlyUsedOverTheCap(t *testing.T) {
 		t.Fatalf("stats = %+v, want 3 songs and 300 bytes", got)
 	}
 
-	if _, err := store.ensure(ctx, "aaaa"); err != nil {
+	if _, err := store.ensure(ctx, testSource, "aaaa"); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond)
-	if _, err := store.ensure(ctx, "dddd"); err != nil {
+	if _, err := store.ensure(ctx, testSource, "dddd"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -105,16 +122,16 @@ func TestEvictsLeastRecentlyUsedOverTheCap(t *testing.T) {
 	if stats.Songs != 3 || stats.Bytes != 300 {
 		t.Errorf("stats = %+v, want the cap held at 3 songs and 300 bytes", stats)
 	}
-	if _, evicted := store.entries["bbbb"]; evicted {
+	if _, evicted := store.retained.entries["bbbb"]; evicted {
 		t.Error("bbbb was the least recently used and should have been evicted")
 	}
-	if _, kept := store.entries["aaaa"]; !kept {
+	if _, kept := store.retained.entries["aaaa"]; !kept {
 		t.Error("aaaa was touched most recently and should have survived")
 	}
 	if recorder.state("bbbb") {
 		t.Error("audio_cached must be cleared for an evicted song")
 	}
-	if _, err := os.Stat(store.pathFor("bbbb")); !os.IsNotExist(err) {
+	if _, err := os.Stat(store.retained.pathFor("bbbb")); !os.IsNotExist(err) {
 		t.Error("the evicted file is still on disk")
 	}
 }
@@ -128,7 +145,7 @@ func TestConcurrentRequestsForOneSongIngestOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := store.ensure(ctx, "aaaa"); err != nil {
+			if _, err := store.ensure(ctx, testSource, "aaaa"); err != nil {
 				t.Errorf("ensure: %v", err)
 			}
 		}()
@@ -149,7 +166,7 @@ func TestIngestNeverExceedsTwoAtOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if _, err := store.ensure(ctx, fmt.Sprintf("hash%d", i)); err != nil {
+			if _, err := store.ensure(ctx, testSource, fmt.Sprintf("hash%d", i)); err != nil {
 				t.Errorf("ensure: %v", err)
 			}
 		}()
@@ -173,7 +190,7 @@ func TestScanRebuildsTheIndexAndClearsPartials(t *testing.T) {
 		t.Fatal(err)
 	}
 	recorder := newRecorder()
-	store, err := NewStore(dir, 1<<20, &fakeResolver{}, recorder, "test", quietLog())
+	store, err := NewStore(testConfig(dir, 1<<20), map[string]Resolver{testSource: &fakeResolver{}}, recorder, quietLog())
 	if err != nil {
 		t.Fatalf("NewStore: %v", err)
 	}
@@ -188,5 +205,33 @@ func TestScanRebuildsTheIndexAndClearsPartials(t *testing.T) {
 	}
 	if !recorder.state("aaaa") {
 		t.Error("audio_cached was not reconciled from what is actually on disk")
+	}
+}
+
+func TestAudioFromATransientUpstreamNeverJoinsTheRetainedCache(t *testing.T) {
+	store, recorder, _, _ := storeWithFakeIngest(t, 1<<20, 100, 0)
+	ctx := context.Background()
+
+	for _, hash := range []string{"aaaa", "bbbb", "cccc"} {
+		if _, err := store.ensure(ctx, "transient", hash); err != nil {
+			t.Fatalf("ensure %s: %v", hash, err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	if got := store.Stats(); got.Songs != 0 || got.Bytes != 0 {
+		t.Errorf("retained stats = %+v, want nothing from a source whose audio only passes through", got)
+	}
+	if got := store.transient.stats(); got.Songs != 2 || got.Bytes != 200 {
+		t.Errorf("transient stats = %+v, want the small cap holding 2 songs and 200 bytes", got)
+	}
+	if _, kept := store.transient.entries["aaaa"]; kept {
+		t.Error("aaaa was the oldest transient clip and should have been dropped")
+	}
+	if recorder.state("bbbb") || recorder.state("cccc") {
+		t.Error("audio_cached must never be set for audio that is not retained")
+	}
+	if _, err := os.Stat(store.retained.pathFor("bbbb")); !os.IsNotExist(err) {
+		t.Error("a transient clip landed in the retained directory")
 	}
 }

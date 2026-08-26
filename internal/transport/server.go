@@ -36,7 +36,7 @@ type CoverBlurrer interface {
 }
 
 type ClipCutter interface {
-	Clip(ctx context.Context, hash string, offset, length time.Duration) ([]byte, error)
+	Clip(ctx context.Context, source, hash string, offset, length time.Duration) ([]byte, error)
 }
 
 type Mountable interface {
@@ -251,7 +251,7 @@ func resolveClip(ctx context.Context, deps Deps, token string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return deps.Audio.Clip(ctx, found.AudioHash, found.Offset, found.Length)
+	return deps.Audio.Clip(ctx, found.Source, found.AudioHash, found.Offset, found.Length)
 }
 
 func mediaFor(ctx context.Context, deps Deps, token string) (lobby.RoundMedia, error) {

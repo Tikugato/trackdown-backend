@@ -26,6 +26,7 @@ func testPool(t *testing.T) *pgxpool.Pool {
 }
 
 type fakeSource struct {
+	beatSaber
 	kind     string
 	maps     *[]RankedMap
 	pageSize int
@@ -113,7 +114,8 @@ func stubBeatSaver(t *testing.T) *BeatSaverClient {
 
 func syncerFor(t *testing.T, pool *pgxpool.Pool, source *fakeSource) *Syncer {
 	t.Helper()
-	return NewSyncer(pool, source, stubBeatSaver(t), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	source.beatSaber = beatSaber{stubBeatSaver(t)}
+	return NewSyncer(pool, source, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func scoreSaberFake(catalogue *[]RankedMap) *fakeSource {
@@ -202,69 +204,32 @@ func TestReconcileIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestNamesFallBackToBeatSaverThenNull(t *testing.T) {
-	resolved := map[string]BeatSaverMap{
-		"aaaa": {Metadata: BeatSaverDetails{SongAuthorName: "Modestep", LevelAuthorName: "Joetastic"}},
-		"bbbb": {Metadata: BeatSaverDetails{}},
-	}
-	named := RankedMap{Hash: "AAAA", Artist: "Camellia", Mapper: "Ruckus"}
-	if got := artistNameFor(named, resolved); got != "Camellia" {
-		t.Errorf("source artist = %q, want Camellia", got)
-	}
-	if got := mapperNameFor(named, resolved); got != "Ruckus" {
-		t.Errorf("source mapper = %q, want Ruckus", got)
-	}
-	recovered := RankedMap{Hash: "AAAA"}
-	if got := artistNameFor(recovered, resolved); got != "Modestep" {
-		t.Errorf("beatsaver artist fallback = %q, want Modestep", got)
-	}
-	if got := mapperNameFor(recovered, resolved); got != "Joetastic" {
-		t.Errorf("beatsaver mapper fallback = %q, want Joetastic", got)
-	}
-	unknown := RankedMap{Hash: "BBBB"}
-	if got := artistNameFor(unknown, resolved); got != "" {
-		t.Errorf("unknown artist = %q, want empty so the column stays null", got)
-	}
-	names := namesOf([]RankedMap{named, recovered, unknown}, resolved, artistNameFor)
-	if len(names) != 2 {
-		t.Errorf("built %d artist rows, want 2 (the unknown one must not create a row)", len(names))
+func TestNamesSkipTheEmptyOnes(t *testing.T) {
+	named := RankedMap{Artist: "Camellia"}
+	unknown := RankedMap{}
+	names := namesOf([]RankedMap{named, named, unknown}, func(m RankedMap) string { return m.Artist })
+	if len(names) != 1 {
+		t.Errorf("built %d artist rows, want 1 (the empty one must not create a row)", len(names))
 	}
 }
 
-func TestSongRowFillsWhatTheSourceLeftOut(t *testing.T) {
-	resolved := map[string]BeatSaverMap{
-		"cccc": {
-			ID:       "bsid",
-			Metadata: BeatSaverDetails{Duration: 200, BPM: 128, SongName: "Ghost", SongSubName: "VIP", SongAuthorName: "Camellia", LevelAuthorName: "Joetastic"},
-			Versions: []BeatSaverVersion{{Hash: "cccc", CoverURL: "https://cdn.beatsaver.com/cccc.jpg"}},
-		},
-	}
-	bare := RankedMap{Hash: "CCCC", ExternalID: "cccc", Title: "Ghost"}
-	row, ok := songRow(bare, resolved, map[string]string{}, map[string]string{})
+func TestSongRowNeedsADurationAndATitle(t *testing.T) {
+	complete := RankedMap{Hash: "CCCC", ExternalID: "cccc", Title: "Ghost", Subtitle: "VIP", Duration: 200 * time.Second, BPM: 128, BeatSaverID: "bsid", CoverURL: "https://cdn/c.jpg"}
+	row, ok := songRow(complete, map[string]string{}, map[string]string{})
 	if !ok {
-		t.Fatal("a map BeatSaver knows must produce a row")
+		t.Fatal("a complete map must produce a row")
 	}
-	if row.row.DurationMS != 200_000 || row.row.BPM == nil || *row.row.BPM != 128 {
-		t.Errorf("duration and bpm = %d and %v, want BeatSaver's 200000 and 128", row.row.DurationMS, row.row.BPM)
+	if row.row.AudioHash != "cccc" || row.row.DurationMS != 200_000 || *row.row.BPM != 128 {
+		t.Errorf("row = %+v, want the lowercased hash, 200000 ms and 128 bpm", row.row)
 	}
-	if row.row.Subtitle == nil || *row.row.Subtitle != "VIP" || *row.row.BeatSaverID != "bsid" {
-		t.Errorf("subtitle and beatsaver id = %v and %v, want VIP and bsid", row.row.Subtitle, row.row.BeatSaverID)
+	if *row.row.Subtitle != "VIP" || *row.row.BeatSaverID != "bsid" || row.coverURL != "https://cdn/c.jpg" {
+		t.Errorf("subtitle, beatsaver id and cover = %v %v %q, want VIP, bsid and the cover", row.row.Subtitle, row.row.BeatSaverID, row.coverURL)
 	}
-	if row.coverURL != "https://cdn.beatsaver.com/cccc.jpg" {
-		t.Errorf("cover = %q, want the BeatSaver version cover", row.coverURL)
+	if _, ok := songRow(RankedMap{Hash: "DDDD", Title: "Lost"}, nil, nil); ok {
+		t.Error("a map with no duration cannot be clipped and must be skipped")
 	}
-
-	withOwn := RankedMap{Hash: "CCCC", ExternalID: "cccc", Title: "Ghost", Duration: 180 * time.Second, BPM: 130, CoverURL: "https://cdn.other/x.png"}
-	row, _ = songRow(withOwn, resolved, map[string]string{}, map[string]string{})
-	if row.row.DurationMS != 200_000 {
-		t.Errorf("duration = %d, want BeatSaver's 200000 preferred since every source shares that audio", row.row.DurationMS)
-	}
-	if *row.row.BPM != 130 || row.coverURL != "https://cdn.other/x.png" {
-		t.Errorf("bpm and cover = %v and %q, want the source's own values first", *row.row.BPM, row.coverURL)
-	}
-
-	if _, ok := songRow(RankedMap{Hash: "DDDD", Title: "Lost"}, resolved, nil, nil); ok {
-		t.Error("a map BeatSaver does not know cannot be played and must be skipped")
+	if _, ok := songRow(RankedMap{Hash: "EEEE", Duration: time.Minute}, nil, nil); ok {
+		t.Error("a map with no title cannot be guessed and must be skipped")
 	}
 }
 

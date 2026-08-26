@@ -20,6 +20,7 @@ type politeClient struct {
 	http        *http.Client
 	userAgent   string
 	minInterval time.Duration
+	prepare     func(ctx context.Context, req *http.Request) error
 	mu          sync.Mutex
 	last        time.Time
 }
@@ -73,6 +74,11 @@ func (c *politeClient) attempt(ctx context.Context, url string) ([]byte, time.Du
 	}
 	req.Header.Set("User-Agent", c.userAgent)
 	req.Header.Set("Accept", "application/json")
+	if c.prepare != nil {
+		if err := c.prepare(ctx, req); err != nil {
+			return nil, 0, err
+		}
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {

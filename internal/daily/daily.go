@@ -46,7 +46,7 @@ type Tracks interface {
 }
 
 type Warmer interface {
-	Warm(ctx context.Context, hash string) error
+	Warm(ctx context.Context, source, hash string) error
 }
 
 type Challenge struct {
@@ -201,6 +201,7 @@ func (s *Service) MediaFor(ctx context.Context, challengeID, item, playerID stri
 		length = challenge.remainder()
 	}
 	return lobby.RoundMedia{
+		Source:        challenge.Track.Source,
 		AudioHash:     challenge.Track.AudioHash,
 		Offset:        challenge.Offset,
 		Length:        length,
@@ -342,7 +343,7 @@ func (s *Service) prepare(challenge Challenge) {
 	ctx, cancel := context.WithTimeout(context.Background(), prepareWait)
 	defer cancel()
 	if s.audio != nil {
-		if err := s.audio.Warm(ctx, challenge.Track.AudioHash); err != nil {
+		if err := s.audio.Warm(ctx, challenge.Track.Source, challenge.Track.AudioHash); err != nil {
 			s.log.WarnContext(ctx, "could not warm the daily clip", "pool", challenge.PoolID, "error", err)
 		}
 	}

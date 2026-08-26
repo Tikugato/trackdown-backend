@@ -24,6 +24,7 @@ type Snapshot struct {
 }
 
 type RoundMedia struct {
+	Source        string
 	AudioHash     string
 	Offset        time.Duration
 	Length        time.Duration
@@ -182,7 +183,6 @@ func (l *Lobby) beginRound() {
 		wrong:      map[string]int{},
 		near:       map[string]int{},
 		revealed:   map[string]bool{},
-		hintsBy:    map[string]int{},
 		skips:      map[string]bool{},
 	}
 	l.round.cancel = l.scheduler.At(deadline, func() { l.fireDeadline(epoch) })
@@ -285,6 +285,9 @@ func (l *Lobby) onHint(playerID, kind string) error {
 	if l.round == nil || l.status != StatusPlaying {
 		return ErrNotPlaying
 	}
+	if _, done := l.round.solved[playerID]; done {
+		return nil
+	}
 	if !l.config.HintsEnabled || l.round.revealed[kind] {
 		return nil
 	}
@@ -293,7 +296,6 @@ func (l *Lobby) onHint(playerID, kind string) error {
 			continue
 		}
 		l.round.revealed[kind] = true
-		l.round.hintsBy[playerID]++
 		l.round.hintLog = append(l.round.hintLog, HintRecord{Kind: hint.Kind, PlayerID: playerID, RevealedAt: time.Now()})
 		l.emit(HintRevealed{RoundID: l.round.id, Kind: hint.Kind, Value: hint.Value, Requested: playerID})
 		return nil
@@ -486,6 +488,7 @@ func (l *Lobby) mediaFor(roundID, playerID string) (RoundMedia, error) {
 		return RoundMedia{}, ErrNotPlaying
 	}
 	return RoundMedia{
+		Source:        l.round.track.Source,
 		AudioHash:     l.round.track.AudioHash,
 		Offset:        l.round.offset,
 		Length:        l.config.ClipLength(),

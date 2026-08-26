@@ -108,12 +108,13 @@ func rankedMaps(page []ScoreSaberMap) []RankedMap {
 }
 
 type ScoreSaberClient struct {
+	beatSaber
 	client  *politeClient
 	baseURL string
 }
 
-func NewScoreSaberClient(userAgent string, minInterval time.Duration) *ScoreSaberClient {
-	return &ScoreSaberClient{client: newPoliteClient(userAgent, minInterval), baseURL: scoreSaberBaseURL}
+func NewScoreSaberClient(beatSaver *BeatSaverClient, userAgent string, minInterval time.Duration) *ScoreSaberClient {
+	return &ScoreSaberClient{beatSaber: beatSaber{beatSaver}, client: newPoliteClient(userAgent, minInterval), baseURL: scoreSaberBaseURL}
 }
 
 func (c *ScoreSaberClient) Kind() string { return scoreSaberKind }

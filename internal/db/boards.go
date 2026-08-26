@@ -136,7 +136,7 @@ func (f BoardFilter) rounds() *Clauses {
 		c.Add("g.settings @> $%d::jsonb", string(f.Settings))
 	}
 	if f.HintKinds != nil {
-		c.Add("(SELECT coalesce(array_agg(h.kind ORDER BY h.kind), '{}') FROM round_hint h WHERE h.round_id = r.id) = $%d::text[]", f.HintKinds)
+		c.Add("(SELECT coalesce(array_agg(h.kind ORDER BY h.kind), '{}') FROM round_hint h WHERE h.round_id = r.id AND "+hintsUpToSolve("r", "rr")+") = $%d::text[]", f.HintKinds)
 	}
 	if f.SongID != "" {
 		c.Add("r.song_id = $%d", f.SongID)
@@ -145,6 +145,10 @@ func (f BoardFilter) rounds() *Clauses {
 		c.friendsOf("rr.player_id", f.FriendsOf)
 	}
 	return c
+}
+
+func hintsUpToSolve(round, result string) string {
+	return fmt.Sprintf("(%s.solved_ms IS NULL OR h.revealed_at <= %s.started_at + %s.solved_ms * interval '1 millisecond')", result, round, result)
 }
 
 func LikePattern(search string) string {
@@ -260,7 +264,7 @@ func profileStats(ctx context.Context, q Queryer, playerID string, f BoardFilter
 	c.Add("rr.player_id = $%d", playerID)
 	query := fmt.Sprintf(`
 		WITH mine AS (
-			SELECT rr.round_id, rr.correct, rr.solved_ms, rr.points, rr.placement, r.song_id, r.game_id, r.ended_at
+			SELECT rr.round_id, rr.correct, rr.solved_ms, rr.points, rr.placement, r.song_id, r.game_id, r.started_at, r.ended_at
 			FROM round_result rr
 			JOIN round r ON r.id = rr.round_id
 			JOIN game g ON g.id = r.game_id
@@ -274,7 +278,7 @@ func profileStats(ctx context.Context, q Queryer, playerID string, f BoardFilter
 		), asked AS (
 			SELECT count(*) AS hints FROM round_hint h
 			JOIN mine m ON m.round_id = h.round_id
-			WHERE h.triggered_by_player_id = $%d
+			WHERE h.triggered_by_player_id = $%d AND `+hintsUpToSolve("m", "m")+`
 		), fastest AS (
 			SELECT m.solved_ms, m.song_id, s.title, coalesce(a.name, '') AS artist, m.ended_at
 			FROM mine m

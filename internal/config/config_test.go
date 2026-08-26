@@ -124,3 +124,22 @@ func TestABadDatabaseURLSaysWhyWithoutLeakingIt(t *testing.T) {
 		t.Errorf("error leaked the password: %v", err)
 	}
 }
+
+func TestOsuCredentialsComeAsAPair(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://user:pass@localhost:5432/trackdown")
+	t.Setenv("OSU_CLIENT_ID", "123")
+	t.Setenv("OSU_CLIENT_SECRET", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OSU_CLIENT_SECRET") {
+		t.Errorf("an id without a secret loaded, got %v", err)
+	}
+	t.Setenv("OSU_CLIENT_ID", "")
+	t.Setenv("OSU_CLIENT_SECRET", "s3cret")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "OSU_CLIENT_ID") {
+		t.Errorf("a secret without an id loaded, got %v", err)
+	}
+	t.Setenv("OSU_CLIENT_ID", "123")
+	cfg, err := Load()
+	if err != nil || cfg.OsuClientID != "123" || cfg.OsuClientSecret != "s3cret" {
+		t.Errorf("the pair did not load: %+v %v", cfg, err)
+	}
+}

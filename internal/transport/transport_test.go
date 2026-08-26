@@ -51,7 +51,7 @@ func (fakeCovers) Blurred(_ context.Context, sourceURL string) ([]byte, error) {
 
 type fakeAudio struct{}
 
-func (fakeAudio) Clip(_ context.Context, hash string, offset, length time.Duration) ([]byte, error) {
+func (fakeAudio) Clip(_ context.Context, _, hash string, offset, length time.Duration) ([]byte, error) {
 	return []byte("OggS-" + hash + "-" + offset.String() + "-" + length.String()), nil
 }
 

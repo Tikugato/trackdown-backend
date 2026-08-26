@@ -39,7 +39,7 @@ func fakeAccSaber(t *testing.T) (*AccSaberClient, *[]string) {
 	}))
 	t.Cleanup(server.Close)
 
-	client := NewAccSaberClient("test", 0)
+	client := NewAccSaberClient(nil, "test", 0)
 	client.baseURL = server.URL
 	return client, &requests
 }

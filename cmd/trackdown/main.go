@@ -55,13 +55,9 @@ func run() error {
 	}
 	log.Info("database ready", "schema_version", version)
 
-	sources := []catalogue.RankedSource{
-		catalogue.NewScoreSaberClient(cfg.UserAgent, cfg.UpstreamMinInterval),
-		catalogue.NewBeatLeaderClient(cfg.UserAgent, cfg.UpstreamMinInterval),
-		catalogue.NewAccSaberClient(cfg.UserAgent, cfg.UpstreamMinInterval),
-	}
-	beatSaver := catalogue.NewBeatSaverClient(cfg.UserAgent, cfg.UpstreamMinInterval)
-	clipStore, err := audio.NewStore(cfg.AudioCacheDir, cfg.AudioCacheMaxBytes, beatSaver, db.NewAudioLedger(pool), cfg.UserAgent, log)
+	sources := rankedSources(cfg)
+	audioConfig := audio.Config{Dir: cfg.AudioCacheDir, MaxBytes: cfg.AudioCacheMaxBytes, TransientMaxBytes: cfg.AudioTransientMaxBytes, UserAgent: cfg.UserAgent}
+	clipStore, err := audio.NewStore(audioConfig, catalogue.Upstreams(sources), db.NewAudioLedger(pool), log)
 	if err != nil {
 		return err
 	}
@@ -71,7 +67,7 @@ func run() error {
 	cached := clipStore.Stats()
 	log.Info("audio cache ready", "songs", cached.Songs, "bytes", cached.Bytes, "cap_bytes", cfg.AudioCacheMaxBytes)
 
-	syncers := catalogue.NewSyncers(pool, sources, beatSaver, log)
+	syncers := catalogue.NewSyncers(pool, sources, log)
 	if cfg.SyncEnabled {
 		go syncers.Run(ctx, catalogue.Schedule{Incremental: cfg.IncrementalInterval, Reconcile: cfg.ReconcileInterval})
 	} else {
@@ -209,4 +205,17 @@ func authConfig(cfg config.Config) auth.Config {
 		SessionLife:  cfg.AuthSessionLife,
 		Secure:       cfg.Production(),
 	}
+}
+
+func rankedSources(cfg config.Config) []catalogue.RankedSource {
+	beatSaver := catalogue.NewBeatSaverClient(cfg.UserAgent, cfg.UpstreamMinInterval)
+	sources := []catalogue.RankedSource{
+		catalogue.NewScoreSaberClient(beatSaver, cfg.UserAgent, cfg.UpstreamMinInterval),
+		catalogue.NewBeatLeaderClient(beatSaver, cfg.UserAgent, cfg.UpstreamMinInterval),
+		catalogue.NewAccSaberClient(beatSaver, cfg.UserAgent, cfg.UpstreamMinInterval),
+	}
+	if cfg.OsuClientID != "" {
+		sources = append(sources, catalogue.NewOsuClient(cfg.OsuClientID, cfg.OsuClientSecret, cfg.UserAgent))
+	}
+	return sources
 }

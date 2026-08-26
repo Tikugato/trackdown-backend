@@ -69,7 +69,7 @@ func (f *fakeDaily) MediaFor(_ context.Context, challengeID, item, playerID stri
 	if challengeID != "challenge-1" || item != "0" && item != "1" || item == "1" && view.ClipIndex() < 1 {
 		return lobby.RoundMedia{}, daily.ErrUnknownChallenge
 	}
-	return lobby.RoundMedia{AudioHash: view.Challenge.Track.AudioHash, Offset: view.Challenge.Offset, Length: daily.Ladder[0]}, nil
+	return lobby.RoundMedia{Source: view.Challenge.Track.Source, AudioHash: view.Challenge.Track.AudioHash, Offset: view.Challenge.Offset, Length: daily.Ladder[0]}, nil
 }
 
 func newDailyHarness(t *testing.T) *harness {

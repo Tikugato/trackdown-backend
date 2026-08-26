@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/tikugato/trackdown-backend/internal/db"
+	"github.com/tikugato/trackdown-backend/internal/lobby"
 )
 
 func TestPointsBoardRanksAccountsOnly(t *testing.T) {
@@ -125,5 +127,66 @@ func TestGameKeepsItsOwnSettings(t *testing.T) {
 
 	if got := count(t, pool, `SELECT count(*) FROM game WHERE settings->>'mode' = 'race' AND (settings->>'clip_length_ms')::int = 1000`); got != 1 {
 		t.Errorf("%d games carry the settings they were played with, want 1", got)
+	}
+}
+
+func TestHintsCountOnlyUpToEachSolve(t *testing.T) {
+	pool := testPool(t)
+	made := seedCatalogue(t, pool, 1)
+
+	recorder := NewRecorder(pool, quiet())
+	gameID := db.NewID()
+	roundID := db.NewID()
+	early := lobby.Player{ID: db.NewID(), Name: "Early"}
+	late := lobby.Player{ID: db.NewID(), Name: "Late"}
+	started := time.Now().Add(-time.Minute)
+
+	recorder.GameStarted(lobby.GameRecord{
+		LobbyID: db.NewID(), LobbyCode: "HT45", HostID: early.ID, GameID: gameID,
+		Mode: lobby.Race, ConfigHash: "hash", PoolIDs: []string{made.poolID},
+		Players: []lobby.Player{early, late},
+		Settings: lobby.Settings{
+			Mode: lobby.Race, GuessTimeMS: 30000, ClipLengthMS: 5000,
+			PointsToWin: 1000, MaxRounds: 1, HintsEnabled: true, PoolIDs: []string{made.poolID},
+		},
+		SmallestPool: db.MinPoolSongs,
+		StartedAt:    started,
+	})
+	recorder.RoundFinished(lobby.RoundRecord{
+		GameID: gameID, RoundID: roundID, SongID: made.songIDs[0], PoolID: made.poolID,
+		Ordinal: 1, ClipOffset: time.Second, ClipLength: 5 * time.Second,
+		PreparedAt: started, StartedAt: started, EndedAt: started.Add(25 * time.Second), Outcome: "solved",
+		Results: []lobby.ResultRecord{
+			{PlayerID: early.ID, Correct: true, Solved: 4 * time.Second, Points: 90, Placement: 1},
+			{PlayerID: late.ID, Correct: true, Solved: 20 * time.Second, Points: 40, Placement: 2},
+		},
+		Hints: []lobby.HintRecord{{Kind: "mapper", PlayerID: late.ID, RevealedAt: started.Add(10 * time.Second)}},
+	})
+	recorder.Stop()
+
+	ctx := context.Background()
+	cases := map[string]struct {
+		filter db.BoardFilter
+		want   lobby.Player
+	}{
+		"no hints":        {db.BoardFilter{HintKinds: []string{}}, early},
+		"mapper revealed": {db.BoardFilter{HintKinds: []string{"mapper"}}, late},
+	}
+	for name, tc := range cases {
+		board, err := db.PointsBoard(ctx, pool, tc.filter, "", 50, 0)
+		if err != nil {
+			t.Fatalf("%s: PointsBoard: %v", name, err)
+		}
+		if len(board) != 1 || board[0].PlayerID != tc.want.ID {
+			t.Errorf("%s: board = %+v, want only %s", name, board, tc.want.Name)
+		}
+	}
+
+	profile, err := db.PlayerProfile(ctx, pool, late.ID, db.BoardFilter{})
+	if err != nil {
+		t.Fatalf("PlayerProfile: %v", err)
+	}
+	if profile.Stats.HintsAsked != 1 {
+		t.Errorf("hints asked = %d, want the one late revealed before solving", profile.Stats.HintsAsked)
 	}
 }

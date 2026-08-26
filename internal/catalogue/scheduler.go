@@ -17,10 +17,10 @@ type Schedule struct {
 
 type Syncers []*Syncer
 
-func NewSyncers(pool *pgxpool.Pool, sources []RankedSource, beatSaver *BeatSaverClient, log *slog.Logger) Syncers {
+func NewSyncers(pool *pgxpool.Pool, sources []RankedSource, log *slog.Logger) Syncers {
 	syncers := make(Syncers, 0, len(sources))
 	for _, source := range sources {
-		syncers = append(syncers, NewSyncer(pool, source, beatSaver, log))
+		syncers = append(syncers, NewSyncer(pool, source, log))
 	}
 	return syncers
 }

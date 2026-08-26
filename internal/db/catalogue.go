@@ -226,7 +226,8 @@ func LinkPoolSongs(ctx context.Context, tx Queryer, poolID string, songIDs []str
 func DelistMissing(ctx context.Context, tx Queryer, sourceID string, currentExternalIDs []string) (int64, error) {
 	tag, err := tx.Exec(ctx, `
 		UPDATE song_source SET is_current = false, delisted_at = now()
-		WHERE source_id = $1 AND is_current AND external_id <> ALL($2::text[])`,
+		WHERE source_id = $1 AND is_current
+		  AND NOT EXISTS (SELECT 1 FROM unnest($2::text[]) AS kept(external_id) WHERE kept.external_id = song_source.external_id)`,
 		sourceID, currentExternalIDs)
 	if err != nil {
 		return 0, fmt.Errorf("delist missing: %w", err)

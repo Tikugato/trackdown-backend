@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/tikugato/trackdown-backend/internal/audio"
 )
 
 var earliestPlausibleRank = time.Date(2018, time.January, 1, 0, 0, 0, 0, time.UTC)
@@ -41,12 +43,14 @@ type RankedMap struct {
 	BPM          float64
 	Duration     time.Duration
 	CoverURL     string
+	AlsoKnownAs  []string
 	Difficulties []Difficulty
 }
 
 type MapRef struct {
-	Hash       string
-	ExternalID string
+	Hash        string
+	ExternalID  string
+	BeatSaverID string
 }
 
 type RankedSource interface {
@@ -54,6 +58,17 @@ type RankedSource interface {
 	Pool() PoolSpec
 	EachRanked(ctx context.Context, newestFirst bool, visit func([]RankedMap) (bool, error)) error
 	Rating(ctx context.Context, ref MapRef) ([]Difficulty, error)
+	Complete(ctx context.Context, found []RankedMap) ([]RankedMap, error)
+	Audio() audio.Resolver
+	Link(ref MapRef) (string, string)
+}
+
+func Upstreams(sources []RankedSource) map[string]audio.Resolver {
+	upstreams := make(map[string]audio.Resolver, len(sources))
+	for _, source := range sources {
+		upstreams[source.Kind()] = source.Audio()
+	}
+	return upstreams
 }
 
 func (m RankedMap) RankedAt() *time.Time {
@@ -68,27 +83,6 @@ func (m RankedMap) RankedAt() *time.Time {
 		}
 	}
 	return earliest
-}
-
-var difficultyOrders = map[string]int{"easy": 1, "normal": 3, "hard": 5, "expert": 7, "expertplus": 9}
-
-var difficultyNames = map[int]string{1: "Easy", 3: "Normal", 5: "Hard", 7: "Expert", 9: "Expert+"}
-
-func difficultyByName(raw string) (int, string) {
-	key := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(raw, "_", ""), "+", "plus"))
-	order, ok := difficultyOrders[key]
-	if !ok {
-		return 0, "Unknown"
-	}
-	return order, difficultyNames[order]
-}
-
-func difficultyByOrder(order int) (int, string) {
-	name, ok := difficultyNames[order]
-	if !ok {
-		return 0, "Unknown"
-	}
-	return order, name
 }
 
 func sortedByOrder(difficulties []Difficulty) []Difficulty {

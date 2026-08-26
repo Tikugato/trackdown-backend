@@ -13,31 +13,34 @@ import (
 const defaultUserAgent = "Trackdown/0.1 (+https://tikugato.dev)"
 
 type Config struct {
-	DatabaseURL         string
-	ListenAddr          string
-	Environment         string
-	LogLevel            string
-	SyncEnabled         bool
-	IncrementalInterval time.Duration
-	ReconcileInterval   time.Duration
-	UserAgent           string
-	UpstreamMinInterval time.Duration
-	AudioCacheDir       string
-	AudioCacheMaxBytes  int64
-	LeadIn              time.Duration
-	ClipTokenTTL        time.Duration
-	ClipTokenSecret     string
-	AllowedOrigins      string
-	EmptyLobbyGrace     time.Duration
-	MessageRetention    time.Duration
-	MaintenanceInterval time.Duration
-	DiscordClientID     string
-	DiscordClientSecret string
-	DiscordRedirectURL  string
-	AuthReturnURLs      []string
-	AuthCookieDomain    string
-	AuthSessionLife     time.Duration
-	AvatarCacheDir      string
+	DatabaseURL            string
+	ListenAddr             string
+	Environment            string
+	LogLevel               string
+	SyncEnabled            bool
+	IncrementalInterval    time.Duration
+	ReconcileInterval      time.Duration
+	UserAgent              string
+	UpstreamMinInterval    time.Duration
+	AudioCacheDir          string
+	AudioCacheMaxBytes     int64
+	AudioTransientMaxBytes int64
+	LeadIn                 time.Duration
+	ClipTokenTTL           time.Duration
+	ClipTokenSecret        string
+	AllowedOrigins         string
+	EmptyLobbyGrace        time.Duration
+	MessageRetention       time.Duration
+	MaintenanceInterval    time.Duration
+	DiscordClientID        string
+	DiscordClientSecret    string
+	DiscordRedirectURL     string
+	AuthReturnURLs         []string
+	AuthCookieDomain       string
+	AuthSessionLife        time.Duration
+	AvatarCacheDir         string
+	OsuClientID            string
+	OsuClientSecret        string
 }
 
 func (c Config) Production() bool {
@@ -47,33 +50,37 @@ func (c Config) Production() bool {
 func Load() (Config, error) {
 	var l loader
 	cfg := Config{
-		DatabaseURL:         l.databaseURL(),
-		ListenAddr:          l.addr("LISTEN_ADDR", ":8080"),
-		Environment:         l.oneOf("ENVIRONMENT", "development", "development", "production"),
-		LogLevel:            l.oneOf("LOG_LEVEL", "info", "debug", "info", "warn", "error"),
-		SyncEnabled:         l.boolean("CATALOGUE_SYNC_ENABLED", true),
-		IncrementalInterval: l.duration("CATALOGUE_INCREMENTAL_INTERVAL", time.Hour),
-		ReconcileInterval:   l.duration("CATALOGUE_RECONCILE_INTERVAL", 24*time.Hour),
-		UserAgent:           l.text("UPSTREAM_USER_AGENT", defaultUserAgent),
-		UpstreamMinInterval: l.duration("UPSTREAM_MIN_INTERVAL", 250*time.Millisecond),
-		AudioCacheDir:       l.text("AUDIO_CACHE_DIR", "data/audio"),
-		AudioCacheMaxBytes:  int64(l.positive("AUDIO_CACHE_MAX_MB", 1024)) << 20,
-		LeadIn:              l.duration("ROUND_LEAD_IN", 1500*time.Millisecond),
-		ClipTokenTTL:        l.duration("CLIP_TOKEN_TTL", 2*time.Minute),
-		ClipTokenSecret:     env("CLIP_TOKEN_SECRET"),
-		AllowedOrigins:      l.text("ALLOWED_ORIGINS", "*"),
-		EmptyLobbyGrace:     l.duration("EMPTY_LOBBY_GRACE", time.Minute),
-		MessageRetention:    l.duration("MESSAGE_RETENTION", 30*24*time.Hour),
-		MaintenanceInterval: l.duration("MAINTENANCE_INTERVAL", 24*time.Hour),
-		DiscordClientID:     env("DISCORD_CLIENT_ID"),
-		DiscordClientSecret: env("DISCORD_CLIENT_SECRET"),
-		DiscordRedirectURL:  l.absoluteURL("DISCORD_REDIRECT_URL"),
-		AuthReturnURLs:      l.absoluteURLList("AUTH_RETURN_URL"),
-		AuthCookieDomain:    env("AUTH_COOKIE_DOMAIN"),
-		AuthSessionLife:     l.duration("AUTH_SESSION_LIFE", 30*24*time.Hour),
-		AvatarCacheDir:      l.text("AVATAR_CACHE_DIR", "data/avatars"),
+		DatabaseURL:            l.databaseURL(),
+		ListenAddr:             l.addr("LISTEN_ADDR", ":8080"),
+		Environment:            l.oneOf("ENVIRONMENT", "development", "development", "production"),
+		LogLevel:               l.oneOf("LOG_LEVEL", "info", "debug", "info", "warn", "error"),
+		SyncEnabled:            l.boolean("CATALOGUE_SYNC_ENABLED", true),
+		IncrementalInterval:    l.duration("CATALOGUE_INCREMENTAL_INTERVAL", time.Hour),
+		ReconcileInterval:      l.duration("CATALOGUE_RECONCILE_INTERVAL", 24*time.Hour),
+		UserAgent:              l.text("UPSTREAM_USER_AGENT", defaultUserAgent),
+		UpstreamMinInterval:    l.duration("UPSTREAM_MIN_INTERVAL", 250*time.Millisecond),
+		AudioCacheDir:          l.text("AUDIO_CACHE_DIR", "data/audio"),
+		AudioCacheMaxBytes:     int64(l.positive("AUDIO_CACHE_MAX_MB", 1024)) << 20,
+		AudioTransientMaxBytes: int64(l.positive("AUDIO_TRANSIENT_MAX_MB", 256)) << 20,
+		LeadIn:                 l.duration("ROUND_LEAD_IN", 1500*time.Millisecond),
+		ClipTokenTTL:           l.duration("CLIP_TOKEN_TTL", 2*time.Minute),
+		ClipTokenSecret:        env("CLIP_TOKEN_SECRET"),
+		AllowedOrigins:         l.text("ALLOWED_ORIGINS", "*"),
+		EmptyLobbyGrace:        l.duration("EMPTY_LOBBY_GRACE", time.Minute),
+		MessageRetention:       l.duration("MESSAGE_RETENTION", 30*24*time.Hour),
+		MaintenanceInterval:    l.duration("MAINTENANCE_INTERVAL", 24*time.Hour),
+		DiscordClientID:        env("DISCORD_CLIENT_ID"),
+		DiscordClientSecret:    env("DISCORD_CLIENT_SECRET"),
+		DiscordRedirectURL:     l.absoluteURL("DISCORD_REDIRECT_URL"),
+		AuthReturnURLs:         l.absoluteURLList("AUTH_RETURN_URL"),
+		AuthCookieDomain:       env("AUTH_COOKIE_DOMAIN"),
+		AuthSessionLife:        l.duration("AUTH_SESSION_LIFE", 30*24*time.Hour),
+		AvatarCacheDir:         l.text("AVATAR_CACHE_DIR", "data/avatars"),
+		OsuClientID:            env("OSU_CLIENT_ID"),
+		OsuClientSecret:        env("OSU_CLIENT_SECRET"),
 	}
 	l.discordComplete(cfg)
+	l.osuComplete(cfg)
 	if len(l.problems) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %s", strings.Join(l.problems, "; "))
 	}
@@ -213,6 +220,15 @@ func (l *loader) absoluteURLList(name string) []string {
 		list = append(list, value)
 	}
 	return list
+}
+
+func (l *loader) osuComplete(cfg Config) {
+	switch {
+	case cfg.OsuClientID != "" && cfg.OsuClientSecret == "":
+		l.reject("osu! sync also needs OSU_CLIENT_SECRET")
+	case cfg.OsuClientID == "" && cfg.OsuClientSecret != "":
+		l.reject("osu! sync also needs OSU_CLIENT_ID")
+	}
 }
 
 func (l *loader) discordComplete(cfg Config) {

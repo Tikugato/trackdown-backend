@@ -25,15 +25,14 @@ type Result struct {
 }
 
 type Syncer struct {
-	pool      *pgxpool.Pool
-	source    RankedSource
-	beatSaver *BeatSaverClient
-	log       *slog.Logger
-	ready     atomic.Bool
+	pool   *pgxpool.Pool
+	source RankedSource
+	log    *slog.Logger
+	ready  atomic.Bool
 }
 
-func NewSyncer(pool *pgxpool.Pool, source RankedSource, beatSaver *BeatSaverClient, log *slog.Logger) *Syncer {
-	return &Syncer{pool: pool, source: source, beatSaver: beatSaver, log: log.With("source", source.Kind())}
+func NewSyncer(pool *pgxpool.Pool, source RankedSource, log *slog.Logger) *Syncer {
+	return &Syncer{pool: pool, source: source, log: log.With("source", source.Kind())}
 }
 
 func (s *Syncer) Source() RankedSource {
@@ -96,16 +95,8 @@ func unknownOnly(page []RankedMap, known map[string]struct{}) []RankedMap {
 	return fresh
 }
 
-func hashesOf(maps []RankedMap) []string {
-	hashes := make([]string, 0, len(maps))
-	for _, m := range maps {
-		hashes = append(hashes, m.Hash)
-	}
-	return hashes
-}
-
 func (s *Syncer) persist(ctx context.Context, found []RankedMap, reconcile bool) (Result, error) {
-	resolved, err := s.beatSaver.MapsByHash(ctx, hashesOf(found))
+	complete, err := s.source.Complete(ctx, found)
 	if err != nil {
 		return Result{}, err
 	}
@@ -119,14 +110,14 @@ func (s *Syncer) persist(ctx context.Context, found []RankedMap, reconcile bool)
 	if err != nil {
 		return Result{}, err
 	}
-	rows, skipped, err := buildRows(ctx, tx, found, resolved)
+	rows, err := buildRows(ctx, tx, complete)
 	if err != nil {
 		return Result{}, err
 	}
 	if err := writeRows(ctx, tx, sourceID, poolID, rows); err != nil {
 		return Result{}, err
 	}
-	result := Result{Scanned: len(found), Stored: len(rows), Skipped: skipped}
+	result := Result{Scanned: len(found), Stored: len(rows), Skipped: len(found) - len(rows)}
 	if err := finish(ctx, tx, sourceID, poolID, found, reconcile, &result); err != nil {
 		return Result{}, err
 	}
@@ -153,55 +144,45 @@ type preparedSong struct {
 	difficulties []Difficulty
 }
 
-func buildRows(ctx context.Context, tx pgx.Tx, found []RankedMap, resolved map[string]BeatSaverMap) ([]preparedSong, int, error) {
-	artistIDs, err := db.UpsertNames(ctx, tx, db.ArtistTable, namesOf(found, resolved, artistNameFor))
+func buildRows(ctx context.Context, tx pgx.Tx, found []RankedMap) ([]preparedSong, error) {
+	artistIDs, err := db.UpsertNames(ctx, tx, db.ArtistTable, namesOf(found, func(m RankedMap) string { return m.Artist }))
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	mapperIDs, err := db.UpsertNames(ctx, tx, db.MapperTable, namesOf(found, resolved, mapperNameFor))
+	mapperIDs, err := db.UpsertNames(ctx, tx, db.MapperTable, namesOf(found, func(m RankedMap) string { return m.Mapper }))
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	var rows []preparedSong
-	skipped := 0
 	for _, m := range found {
-		row, ok := songRow(m, resolved, artistIDs, mapperIDs)
-		if !ok {
-			skipped++
-			continue
+		if row, ok := songRow(m, artistIDs, mapperIDs); ok {
+			rows = append(rows, row)
 		}
-		rows = append(rows, row)
 	}
-	return rows, skipped, nil
+	return rows, nil
 }
 
-func songRow(m RankedMap, resolved map[string]BeatSaverMap, artistIDs, mapperIDs map[string]string) (preparedSong, bool) {
-	hash := strings.ToLower(m.Hash)
-	details, found := resolved[hash]
-	duration := firstPositive(time.Duration(details.Metadata.Duration)*time.Second, m.Duration)
-	title := firstNonEmpty(m.Title, details.Metadata.SongName)
-	if !found || duration <= 0 || title == "" {
+func songRow(m RankedMap, artistIDs, mapperIDs map[string]string) (preparedSong, bool) {
+	if m.Duration <= 0 || m.Title == "" {
 		return preparedSong{}, false
 	}
-	artist := artistNameFor(m, resolved)
-	subtitle := firstNonEmpty(m.Subtitle, details.Metadata.SongSubName)
 	row := db.SongRow{
-		AudioHash:   hash,
-		Title:       title,
-		Subtitle:    db.Optional(subtitle),
-		ArtistID:    lookup(artistIDs, artist),
-		MapperID:    lookup(mapperIDs, mapperNameFor(m, resolved)),
-		BeatSaverID: db.Optional(firstNonEmpty(m.BeatSaverID, details.ID)),
-		BPM:         positive(firstPositive(m.BPM, details.Metadata.BPM)),
-		DurationMS:  int(duration / time.Millisecond),
+		AudioHash:   strings.ToLower(m.Hash),
+		Title:       m.Title,
+		Subtitle:    db.Optional(m.Subtitle),
+		ArtistID:    lookup(artistIDs, m.Artist),
+		MapperID:    lookup(mapperIDs, m.Mapper),
+		BeatSaverID: db.Optional(m.BeatSaverID),
+		BPM:         positive(m.BPM),
+		DurationMS:  int(m.Duration / time.Millisecond),
 		ExternalID:  m.ExternalID,
 		RankedAt:    m.RankedAt(),
 	}
-	cover := firstNonEmpty(m.CoverURL, details.versionFor(hash).CoverURL)
-	return preparedSong{row: row, coverURL: cover, difficulties: m.Difficulties, aliases: matching.Aliases(matching.Song{
-		Title:    title,
-		Subtitle: subtitle,
-		Artist:   artist,
+	return preparedSong{row: row, coverURL: m.CoverURL, difficulties: m.Difficulties, aliases: matching.Aliases(matching.Song{
+		Title:    m.Title,
+		Subtitle: m.Subtitle,
+		Artist:   m.Artist,
+		Manual:   m.AlsoKnownAs,
 	})}, true
 }
 
@@ -316,18 +297,10 @@ func finish(ctx context.Context, tx pgx.Tx, sourceID, poolID string, found []Ran
 	return nil
 }
 
-func artistNameFor(m RankedMap, resolved map[string]BeatSaverMap) string {
-	return firstNonEmpty(m.Artist, resolved[strings.ToLower(m.Hash)].Metadata.SongAuthorName)
-}
-
-func mapperNameFor(m RankedMap, resolved map[string]BeatSaverMap) string {
-	return firstNonEmpty(m.Mapper, resolved[strings.ToLower(m.Hash)].Metadata.LevelAuthorName)
-}
-
-func namesOf(found []RankedMap, resolved map[string]BeatSaverMap, pick func(RankedMap, map[string]BeatSaverMap) string) map[string]string {
+func namesOf(found []RankedMap, pick func(RankedMap) string) map[string]string {
 	byNormalized := make(map[string]string)
 	for _, m := range found {
-		if name := pick(m, resolved); name != "" {
+		if name := pick(m); name != "" {
 			byNormalized[matching.Normalize(name)] = name
 		}
 	}
@@ -357,22 +330,4 @@ func positive(value float64) *float64 {
 		return nil
 	}
 	return &value
-}
-
-func firstPositive[T ~float64 | ~int64](values ...T) T {
-	for _, value := range values {
-		if value > 0 {
-			return value
-		}
-	}
-	return 0
-}
-
-func firstNonEmpty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }

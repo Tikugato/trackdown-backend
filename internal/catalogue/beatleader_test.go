@@ -59,7 +59,7 @@ func fakeBeatLeader(t *testing.T, catalogue []beatLeaderMap) (*BeatLeaderClient,
 	}))
 	t.Cleanup(server.Close)
 
-	client := NewBeatLeaderClient("test", 0)
+	client := NewBeatLeaderClient(nil, "test", 0)
 	client.baseURL = server.URL
 	return client, &requests
 }

@@ -97,7 +97,6 @@ type activeRound struct {
 	wrong      map[string]int
 	near       map[string]int
 	revealed   map[string]bool
-	hintsBy    map[string]int
 	hintLog    []HintRecord
 	skips      map[string]bool
 	guesses    []GuessRecord
