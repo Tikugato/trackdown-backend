@@ -196,8 +196,13 @@ func (l *Lobby) maskFor(track Track) Mask {
 	return track.Objective.Mask()
 }
 
+const ClipTailReserve = 15 * time.Second
+
 func ClipOffset(rng *rand.Rand, duration, clip time.Duration) time.Duration {
-	room := duration - clip
+	room := duration - clip - ClipTailReserve
+	if room <= 0 {
+		room = duration - clip
+	}
 	if room <= 0 {
 		return 0
 	}

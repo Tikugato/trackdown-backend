@@ -879,3 +879,28 @@ func TestANewerConnectionKeepsYouSeatedWhenTheOldOneDrops(t *testing.T) {
 		t.Errorf("left = %q, want bob once his last connection dropped", left.PlayerID)
 	}
 }
+
+func TestClipOffsetNeverLandsInTheLastFifteenSeconds(t *testing.T) {
+	rng := RNGFor("tail-check")
+	duration, clip := 60*time.Second, 5*time.Second
+	for i := 0; i < 10000; i++ {
+		offset := ClipOffset(rng, duration, clip)
+		if offset+clip > duration-ClipTailReserve {
+			t.Fatalf("offset %v puts a %v clip inside the last %v of a %v track", offset, clip, ClipTailReserve, duration)
+		}
+	}
+}
+
+func TestClipOffsetStillPlaysTracksShorterThanTheTailReserve(t *testing.T) {
+	rng := RNGFor("short-track")
+	duration, clip := 12*time.Second, 5*time.Second
+	for i := 0; i < 1000; i++ {
+		offset := ClipOffset(rng, duration, clip)
+		if offset < 0 || offset+clip > duration {
+			t.Fatalf("offset %v runs a %v clip past the end of a %v track", offset, clip, duration)
+		}
+	}
+	if ClipOffset(rng, 3*time.Second, clip) != 0 {
+		t.Error("a track shorter than the clip should start at zero")
+	}
+}
