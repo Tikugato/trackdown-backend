@@ -78,7 +78,7 @@ type participant struct {
 	Player
 	score     int
 	lastGuess time.Time
-	present   bool
+	links     int
 }
 
 type activeRound struct {
@@ -268,21 +268,22 @@ func (l *Lobby) send(ctx context.Context, c command) error {
 	}
 }
 
-func (l *Lobby) seat(p Player) {
+func (l *Lobby) seat(p Player) bool {
 	if existing, ok := l.players[p.ID]; ok {
-		existing.present = true
+		existing.links++
 		existing.Name = p.Name
 		existing.Avatar = p.Avatar
-		return
+		return existing.links == 1
 	}
-	l.players[p.ID] = &participant{Player: p, present: true}
+	l.players[p.ID] = &participant{Player: p, links: 1}
 	l.seating = append(l.seating, p.ID)
+	return true
 }
 
 func (l *Lobby) present() []string {
 	var here []string
 	for _, id := range l.seating {
-		if l.players[id] != nil && l.players[id].present {
+		if l.players[id] != nil && l.players[id].links > 0 {
 			here = append(here, id)
 		}
 	}

@@ -3,6 +3,7 @@ package lobby
 import (
 	"context"
 	"math/rand/v2"
+	"slices"
 	"sort"
 	"time"
 
@@ -35,13 +36,21 @@ func (l *Lobby) onLeave(playerID, reason string) error {
 	if !ok {
 		return ErrUnknownPlayer
 	}
-	seated.present = false
+	if seated.links > 0 {
+		seated.links--
+	}
+	if seated.links > 0 {
+		return nil
+	}
 	l.emit(PlayerLeft{PlayerID: playerID, Reason: reason})
 	if l.hostID == playerID {
 		l.passHost()
 	}
 	if l.round != nil {
 		l.finishIfSettled()
+	}
+	if l.round != nil {
+		l.settleSkip()
 	}
 	l.holdOrReap()
 	return nil
@@ -248,6 +257,9 @@ func (l *Lobby) recordSolve(seated *participant, now time.Time) GuessResult {
 		l.endRound("solved")
 	} else {
 		l.finishIfSettled()
+		if l.round != nil {
+			l.settleSkip()
+		}
 	}
 	return GuessResult{Verdict: matching.Hit.String(), Points: points, Elapsed: elapsed}
 }
@@ -296,11 +308,37 @@ func (l *Lobby) onSkip(playerID string) error {
 	if l.round == nil || l.status != StatusPlaying {
 		return ErrNotPlaying
 	}
-	l.round.skips[playerID] = true
-	if len(l.round.skips)*2 > len(l.present()) {
-		l.endRound("skipped")
+	if l.round.skips[playerID] || !slices.Contains(l.skipVoters(), playerID) {
+		return nil
 	}
+	l.round.skips[playerID] = true
+	l.emit(SkipVoted{PlayerID: playerID})
+	l.settleSkip()
 	return nil
+}
+
+func (l *Lobby) skipVoters() []string {
+	voters := l.present()
+	if l.config.Mode == Bolt {
+		return voters
+	}
+	return slices.DeleteFunc(voters, func(id string) bool {
+		_, done := l.round.solved[id]
+		return done
+	})
+}
+
+func (l *Lobby) settleSkip() {
+	voters := l.skipVoters()
+	if len(voters) == 0 {
+		return
+	}
+	for _, id := range voters {
+		if !l.round.skips[id] {
+			return
+		}
+	}
+	l.endRound("skipped")
 }
 
 func (l *Lobby) onDeadline(epoch uint64) {
@@ -401,7 +439,7 @@ func (l *Lobby) standings() []Seat {
 			Avatar:   seated.Avatar,
 			Account:  seated.Account(),
 			Score:    seated.score,
-			Present:  seated.present,
+			Present:  seated.links > 0,
 		})
 	}
 	sort.SliceStable(table, func(a, b int) bool { return table[a].Score > table[b].Score })

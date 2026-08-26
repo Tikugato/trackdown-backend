@@ -24,9 +24,9 @@ func transcode(ctx context.Context, source, destination string) error {
 
 func cut(ctx context.Context, source string, offset, length time.Duration) ([]byte, error) {
 	return media.Pipe(ctx, nil,
+		"-i", source,
 		"-ss", seconds(offset),
 		"-t", seconds(length),
-		"-i", source,
 		"-c", "copy",
 		"-f", "opus",
 		"pipe:1",

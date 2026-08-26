@@ -284,6 +284,9 @@ func (s *session) onJoin(ctx context.Context, envelope Envelope) error {
 	if !ok {
 		return errors.New("no lobby with code " + data.Code)
 	}
+	if s.joined() == found {
+		return s.attach(ctx, found)
+	}
 	if err := found.Join(ctx, player); err != nil {
 		return err
 	}
@@ -541,7 +544,7 @@ func (s *session) onInvite(envelope Envelope) error {
 func (s *session) forward(event lobby.Event) {
 	switch typed := event.(type) {
 	case lobby.PlayerJoined:
-		s.send(EventPlayerJoined, PlayerData{PlayerID: typed.PlayerID, Name: typed.Name, Colour: typed.Colour, Avatar: typed.Avatar, Account: typed.Account})
+		s.send(EventPlayerJoined, PlayerData{PlayerID: typed.PlayerID, Name: typed.Name, Colour: typed.Colour, Avatar: typed.Avatar, Account: typed.Account, Present: true})
 	case lobby.PlayerUpdated:
 		s.send(EventPlayerUpdated, PlayerData{
 			PlayerID: typed.PlayerID,
@@ -559,6 +562,8 @@ func (s *session) forward(event lobby.Event) {
 		s.forwardRound(typed)
 	case lobby.Said:
 		s.send(EventChat, ChatData{PlayerID: typed.PlayerID, Text: typed.Text})
+	case lobby.SkipVoted:
+		s.send(EventSkipVoted, PlayerData{PlayerID: typed.PlayerID})
 	case lobby.Solved:
 		s.send(EventSolved, SolvedData{
 			PlayerID:  typed.PlayerID,

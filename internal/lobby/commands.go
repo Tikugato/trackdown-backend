@@ -13,9 +13,11 @@ type joinCommand struct {
 }
 
 func (c joinCommand) apply(l *Lobby) {
-	l.seat(c.player)
+	arrived := l.seat(c.player)
 	l.cancelReap()
-	l.emit(PlayerJoined{PlayerID: c.player.ID, Name: c.player.Name, Colour: c.player.Colour, Avatar: c.player.Avatar, Account: c.player.Account()})
+	if arrived {
+		l.emit(PlayerJoined{PlayerID: c.player.ID, Name: c.player.Name, Colour: c.player.Colour, Avatar: c.player.Avatar, Account: c.player.Account()})
+	}
 	c.reply <- nil
 }
 
@@ -179,7 +181,7 @@ type seatedCommand struct {
 
 func (c seatedCommand) apply(l *Lobby) {
 	seated, ok := l.players[c.playerID]
-	c.reply <- ok && seated.present
+	c.reply <- ok && seated.links > 0
 }
 
 type profileCommand struct {

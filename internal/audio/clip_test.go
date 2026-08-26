@@ -216,3 +216,42 @@ func TestClipIsCutOnceAndHeldForTheRound(t *testing.T) {
 		t.Error("a different offset returned the same bytes")
 	}
 }
+
+func decodedLength(t *testing.T, clip []byte) time.Duration {
+	t.Helper()
+	pcm, err := media.Pipe(context.Background(), clip, "-i", "pipe:0", "-f", "s16le", "-ac", "1", "-ar", "48000", "pipe:1")
+	if err != nil {
+		t.Fatalf("decode clip: %v", err)
+	}
+	return time.Duration(len(pcm)/2) * time.Second / 48000
+}
+
+func TestClipIsCutToTheRequestedLength(t *testing.T) {
+	requireFFmpeg(t)
+	ctx := context.Background()
+
+	source := filepath.Join(t.TempDir(), "source.ogg")
+	makeSourceOgg(t, source, 30)
+	archive := zipWithAudio(t, source)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(archive)
+	}))
+	defer server.Close()
+
+	store, err := NewStore(t.TempDir(), 1<<30, urlResolver{server.URL}, newRecorder(), "test", quietLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wanted := 100 * time.Millisecond
+	for step := range 20 {
+		offset := 3*time.Second + time.Duration(step)*730*time.Millisecond
+		clip, err := store.Clip(ctx, "AAAA1111", offset, wanted)
+		if err != nil {
+			t.Fatalf("clip at %s: %v", offset, err)
+		}
+		if got := decodedLength(t, clip); got > wanted+40*time.Millisecond {
+			t.Errorf("clip at %s decodes to %s, want about %s", offset, got, wanted)
+		}
+	}
+}

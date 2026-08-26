@@ -38,6 +38,7 @@ const (
 	EventGameStarted    = "game_started"
 	EventRoundStarted   = "round_started"
 	EventSolved         = "solved"
+	EventSkipVoted      = "skip_voted"
 	EventChat           = "chat"
 	EventGuessResult    = "guess_result"
 	EventHint           = "hint"

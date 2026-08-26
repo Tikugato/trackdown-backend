@@ -253,7 +253,38 @@ func TestHintsAreIdempotent(t *testing.T) {
 	}
 }
 
-func TestSkipNeedsAMajority(t *testing.T) {
+func TestSkipInBoltNeedsEveryone(t *testing.T) {
+	ctx := context.Background()
+	alice := Player{ID: "alice", Name: "Alice"}
+	bob := Player{ID: "bob", Name: "Bob"}
+	carol := Player{ID: "carol", Name: "Carol"}
+	made, events := newTestLobby(t, Bolt, 2, alice, bob, carol)
+
+	if err := made.Start(ctx, alice.ID, fakePicker{count: 2}, ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitFor[RoundStarted](t, events)
+
+	for _, voter := range []Player{alice, bob} {
+		if err := made.Skip(ctx, voter.ID); err != nil {
+			t.Fatalf("skip: %v", err)
+		}
+		if voted := waitFor[SkipVoted](t, events); voted.PlayerID != voter.ID {
+			t.Errorf("skip vote announced for %q, want %q", voted.PlayerID, voter.ID)
+		}
+	}
+	if !roundRunning(t, made) {
+		t.Fatal("two votes out of three ended a bolt round")
+	}
+	if err := made.Skip(ctx, carol.ID); err != nil {
+		t.Fatalf("skip: %v", err)
+	}
+	if ended := waitFor[RoundEnded](t, events); ended.Outcome != "skipped" {
+		t.Errorf("outcome = %q, want skipped", ended.Outcome)
+	}
+}
+
+func TestSkipInRaceOnlyCountsPlayersStillGuessing(t *testing.T) {
 	ctx := context.Background()
 	alice := Player{ID: "alice", Name: "Alice"}
 	bob := Player{ID: "bob", Name: "Bob"}
@@ -265,21 +296,59 @@ func TestSkipNeedsAMajority(t *testing.T) {
 	}
 	waitFor[RoundStarted](t, events)
 
-	if err := made.Skip(ctx, alice.ID); err != nil {
-		t.Fatalf("skip: %v", err)
-	}
-	var stillRunning bool
-	inspect(t, made, func(l *Lobby) { stillRunning = l.round != nil && l.round.ordinal == 1 })
-	if !stillRunning {
-		t.Fatal("one vote out of three ended the round")
+	if _, err := made.Guess(ctx, bob.ID, "song 1"); err != nil {
+		t.Fatalf("guess: %v", err)
 	}
 	if err := made.Skip(ctx, bob.ID); err != nil {
 		t.Fatalf("skip: %v", err)
 	}
-	ended := waitFor[RoundEnded](t, events)
-	if ended.Outcome != "skipped" {
+	if err := made.Skip(ctx, alice.ID); err != nil {
+		t.Fatalf("skip: %v", err)
+	}
+	if !roundRunning(t, made) {
+		t.Fatal("a solved player's vote counted towards the skip")
+	}
+	if err := made.Skip(ctx, carol.ID); err != nil {
+		t.Fatalf("skip: %v", err)
+	}
+	if ended := waitFor[RoundEnded](t, events); ended.Outcome != "skipped" {
 		t.Errorf("outcome = %q, want skipped", ended.Outcome)
 	}
+}
+
+func TestLeavingDropsYouFromTheSkipVote(t *testing.T) {
+	ctx := context.Background()
+	alice := Player{ID: "alice", Name: "Alice"}
+	bob := Player{ID: "bob", Name: "Bob"}
+	carol := Player{ID: "carol", Name: "Carol"}
+	made, events := newTestLobby(t, Race, 2, alice, bob, carol)
+
+	if err := made.Start(ctx, alice.ID, fakePicker{count: 2}, ""); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	waitFor[RoundStarted](t, events)
+
+	for _, voter := range []Player{alice, bob} {
+		if err := made.Skip(ctx, voter.ID); err != nil {
+			t.Fatalf("skip: %v", err)
+		}
+	}
+	if !roundRunning(t, made) {
+		t.Fatal("the round ended before the last player had a say")
+	}
+	if err := made.Leave(ctx, carol.ID, "left"); err != nil {
+		t.Fatalf("leave: %v", err)
+	}
+	if ended := waitFor[RoundEnded](t, events); ended.Outcome != "skipped" {
+		t.Errorf("outcome = %q, want skipped once the holdout left", ended.Outcome)
+	}
+}
+
+func roundRunning(t *testing.T, made *Lobby) bool {
+	t.Helper()
+	var running bool
+	inspect(t, made, func(l *Lobby) { running = l.round != nil && l.round.ordinal == 1 })
+	return running
 }
 
 func TestRoundTimesOutOnItsOwn(t *testing.T) {
@@ -734,5 +803,43 @@ func TestAttachingToAClosedLobbyStopsEnrichment(t *testing.T) {
 
 	if err := made.AttachHint("song-1", Hint{Kind: "stars", Value: "Hard: 5.00"}); err != ErrLobbyGone {
 		t.Errorf("attaching to a closed lobby = %v, want ErrLobbyGone so enrichment stops", err)
+	}
+}
+
+func TestANewerConnectionKeepsYouSeatedWhenTheOldOneDrops(t *testing.T) {
+	ctx := context.Background()
+	alice := Player{ID: "alice", Name: "Alice"}
+	bob := Player{ID: "bob", Name: "Bob"}
+	made, events := newTestLobby(t, Race, 1, alice, bob)
+	waitFor[PlayerJoined](t, events)
+
+	if err := made.Join(ctx, bob); err != nil {
+		t.Fatalf("second join: %v", err)
+	}
+	if err := made.Leave(ctx, bob.ID, "disconnected"); err != nil {
+		t.Fatalf("first leave: %v", err)
+	}
+	for {
+		select {
+		case event := <-events:
+			if _, left := event.(PlayerLeft); left {
+				t.Fatal("bob was announced as gone while his newer connection was still attached")
+			}
+			continue
+		default:
+		}
+		break
+	}
+	var here []string
+	inspect(t, made, func(l *Lobby) { here = l.present() })
+	if len(here) != 2 {
+		t.Fatalf("present = %v, want alice and bob", here)
+	}
+
+	if err := made.Leave(ctx, bob.ID, "disconnected"); err != nil {
+		t.Fatalf("second leave: %v", err)
+	}
+	if left := waitFor[PlayerLeft](t, events); left.PlayerID != bob.ID {
+		t.Errorf("left = %q, want bob once his last connection dropped", left.PlayerID)
 	}
 }

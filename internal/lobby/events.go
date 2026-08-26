@@ -57,6 +57,10 @@ type Intermission struct {
 	ResumesAt   time.Time
 }
 
+type SkipVoted struct {
+	PlayerID string
+}
+
 type Solved struct {
 	PlayerID string
 	Points   int
@@ -114,6 +118,7 @@ func (RoundStarted) forLobby()    {}
 func (Said) forLobby()            {}
 func (Intermission) forLobby()    {}
 func (Solved) forLobby()          {}
+func (SkipVoted) forLobby()       {}
 func (HintRevealed) forLobby()    {}
 func (RoundEnded) forLobby()      {}
 func (GameEnded) forLobby()       {}
