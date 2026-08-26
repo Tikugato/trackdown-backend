@@ -6,74 +6,202 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
+const defaultUserAgent = "Trackdown/0.1 (+https://tikugato.dev)"
+
 type Config struct {
-	DatabaseURL string
-	ListenAddr  string
-	Environment string
-	LogLevel    string
+	DatabaseURL         string
+	ListenAddr          string
+	Environment         string
+	LogLevel            string
+	SyncEnabled         bool
+	IncrementalInterval time.Duration
+	ReconcileInterval   time.Duration
+	UserAgent           string
+	UpstreamMinInterval time.Duration
+	AudioCacheDir       string
+	AudioCacheMaxBytes  int64
+	LeadIn              time.Duration
+	ClipTokenTTL        time.Duration
+	ClipTokenSecret     string
+	AllowedOrigins      string
+	EmptyLobbyGrace     time.Duration
+	MessageRetention    time.Duration
+	MaintenanceInterval time.Duration
+	DiscordClientID     string
+	DiscordClientSecret string
+	DiscordRedirectURL  string
+	AuthReturnURL       string
+	AuthCookieDomain    string
+	AuthSessionLife     time.Duration
+	AvatarCacheDir      string
+}
+
+func (c Config) Production() bool {
+	return c.Environment == "production"
 }
 
 func Load() (Config, error) {
+	var l loader
 	cfg := Config{
-		DatabaseURL: os.Getenv("DATABASE_URL"),
-		ListenAddr:  fallback(os.Getenv("LISTEN_ADDR"), ":8080"),
-		Environment: fallback(os.Getenv("ENVIRONMENT"), "development"),
-		LogLevel:    fallback(os.Getenv("LOG_LEVEL"), "info"),
+		DatabaseURL:         l.databaseURL(),
+		ListenAddr:          l.addr("LISTEN_ADDR", ":8080"),
+		Environment:         l.oneOf("ENVIRONMENT", "development", "development", "production"),
+		LogLevel:            l.oneOf("LOG_LEVEL", "info", "debug", "info", "warn", "error"),
+		SyncEnabled:         l.boolean("CATALOGUE_SYNC_ENABLED", true),
+		IncrementalInterval: l.duration("CATALOGUE_INCREMENTAL_INTERVAL", time.Hour),
+		ReconcileInterval:   l.duration("CATALOGUE_RECONCILE_INTERVAL", 24*time.Hour),
+		UserAgent:           l.text("UPSTREAM_USER_AGENT", defaultUserAgent),
+		UpstreamMinInterval: l.duration("UPSTREAM_MIN_INTERVAL", 250*time.Millisecond),
+		AudioCacheDir:       l.text("AUDIO_CACHE_DIR", "data/audio"),
+		AudioCacheMaxBytes:  int64(l.positive("AUDIO_CACHE_MAX_MB", 1024)) << 20,
+		LeadIn:              l.duration("ROUND_LEAD_IN", 1500*time.Millisecond),
+		ClipTokenTTL:        l.duration("CLIP_TOKEN_TTL", 2*time.Minute),
+		ClipTokenSecret:     os.Getenv("CLIP_TOKEN_SECRET"),
+		AllowedOrigins:      l.text("ALLOWED_ORIGINS", "*"),
+		EmptyLobbyGrace:     l.duration("EMPTY_LOBBY_GRACE", time.Minute),
+		MessageRetention:    l.duration("MESSAGE_RETENTION", 30*24*time.Hour),
+		MaintenanceInterval: l.duration("MAINTENANCE_INTERVAL", 24*time.Hour),
+		DiscordClientID:     os.Getenv("DISCORD_CLIENT_ID"),
+		DiscordClientSecret: os.Getenv("DISCORD_CLIENT_SECRET"),
+		DiscordRedirectURL:  l.absoluteURL("DISCORD_REDIRECT_URL"),
+		AuthReturnURL:       l.absoluteURL("AUTH_RETURN_URL"),
+		AuthCookieDomain:    os.Getenv("AUTH_COOKIE_DOMAIN"),
+		AuthSessionLife:     l.duration("AUTH_SESSION_LIFE", 30*24*time.Hour),
+		AvatarCacheDir:      l.text("AVATAR_CACHE_DIR", "data/avatars"),
 	}
-	if problems := cfg.problems(); len(problems) > 0 {
-		return Config{}, fmt.Errorf("invalid configuration: %s", strings.Join(problems, "; "))
+	l.discordComplete(cfg)
+	if len(l.problems) > 0 {
+		return Config{}, fmt.Errorf("invalid configuration: %s", strings.Join(l.problems, "; "))
 	}
 	return cfg, nil
 }
 
-func (c Config) problems() []string {
-	var problems []string
-	if c.DatabaseURL == "" {
-		problems = append(problems, "DATABASE_URL is required")
-	} else if _, err := url.Parse(c.DatabaseURL); err != nil {
-		problems = append(problems, "DATABASE_URL is not a valid URL")
-	}
-	if err := validateAddr(c.ListenAddr); err != nil {
-		problems = append(problems, err.Error())
-	}
-	if !isOneOf(c.Environment, "development", "production") {
-		problems = append(problems, "ENVIRONMENT must be development or production")
-	}
-	if !isOneOf(c.LogLevel, "debug", "info", "warn", "error") {
-		problems = append(problems, "LOG_LEVEL must be debug, info, warn or error")
-	}
-	return problems
+type loader struct {
+	problems []string
 }
 
-func validateAddr(addr string) error {
-	host, port, found := strings.Cut(addr, ":")
-	if !found {
-		return fmt.Errorf("LISTEN_ADDR must include a port, got %q", addr)
-	}
-	number, err := strconv.Atoi(port)
-	if err != nil || number < 1 || number > 65535 {
-		return fmt.Errorf("LISTEN_ADDR port must be between 1 and 65535, got %q", port)
-	}
-	if strings.Contains(host, "/") {
-		return fmt.Errorf("LISTEN_ADDR must be host:port, got %q", addr)
-	}
-	return nil
+func (l *loader) reject(format string, args ...any) {
+	l.problems = append(l.problems, fmt.Sprintf(format, args...))
 }
 
-func isOneOf(value string, allowed ...string) bool {
-	for _, candidate := range allowed {
-		if value == candidate {
-			return true
+func (l *loader) text(name, fallback string) string {
+	if value := os.Getenv(name); value != "" {
+		return value
+	}
+	return fallback
+}
+
+func (l *loader) databaseURL() string {
+	value := os.Getenv("DATABASE_URL")
+	switch {
+	case value == "":
+		l.reject("DATABASE_URL is required")
+	default:
+		if _, err := url.Parse(value); err != nil {
+			l.reject("DATABASE_URL is not a valid URL")
 		}
 	}
-	return false
+	return value
 }
 
-func fallback(value, def string) string {
-	if value == "" {
-		return def
+func (l *loader) oneOf(name, fallback string, allowed ...string) string {
+	value := l.text(name, fallback)
+	for _, candidate := range allowed {
+		if value == candidate {
+			return value
+		}
+	}
+	l.reject("%s must be %s", name, strings.Join(allowed, ", "))
+	return fallback
+}
+
+func (l *loader) boolean(name string, fallback bool) bool {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.ParseBool(raw)
+	if err != nil {
+		l.reject("%s must be true or false, got %q", name, raw)
+		return fallback
 	}
 	return value
+}
+
+func (l *loader) duration(name string, fallback time.Duration) time.Duration {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return fallback
+	}
+	value, err := time.ParseDuration(raw)
+	if err != nil || value <= 0 {
+		l.reject("%s must be a positive duration such as 1h, got %q", name, raw)
+		return fallback
+	}
+	return value
+}
+
+func (l *loader) addr(name, fallback string) string {
+	value := l.text(name, fallback)
+	host, port, found := strings.Cut(value, ":")
+	if !found {
+		l.reject("%s must include a port, got %q", name, value)
+		return fallback
+	}
+	if number, err := strconv.Atoi(port); err != nil || number < 1 || number > 65535 {
+		l.reject("%s port must be between 1 and 65535, got %q", name, port)
+	}
+	if strings.Contains(host, "/") {
+		l.reject("%s must be host:port, got %q", name, value)
+	}
+	return value
+}
+
+func (l *loader) positive(name string, fallback int) int {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.Atoi(raw)
+	if err != nil || value < 1 {
+		l.reject("%s must be a positive whole number, got %q", name, raw)
+		return fallback
+	}
+	return value
+}
+
+func (l *loader) absoluteURL(name string) string {
+	value := os.Getenv(name)
+	if value == "" {
+		return ""
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		l.reject("%s must be an absolute URL such as https://trackdown.tikugato.dev, got %q", name, value)
+	}
+	return value
+}
+
+func (l *loader) discordComplete(cfg Config) {
+	if cfg.DiscordClientID == "" && cfg.DiscordClientSecret == "" {
+		return
+	}
+	needed := [][2]string{
+		{"DISCORD_CLIENT_ID", cfg.DiscordClientID},
+		{"DISCORD_CLIENT_SECRET", cfg.DiscordClientSecret},
+		{"DISCORD_REDIRECT_URL", cfg.DiscordRedirectURL},
+		{"AUTH_RETURN_URL", cfg.AuthReturnURL},
+	}
+	var missing []string
+	for _, pair := range needed {
+		if pair[1] == "" {
+			missing = append(missing, pair[0])
+		}
+	}
+	if len(missing) > 0 {
+		l.reject("Discord login also needs %s", strings.Join(missing, ", "))
+	}
 }

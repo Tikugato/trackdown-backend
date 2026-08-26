@@ -23,6 +23,11 @@ services:
       LISTEN_ADDR: ":8080"
       ENVIRONMENT: development
       LOG_LEVEL: info
+      AUDIO_CACHE_DIR: /data/audio
+      AVATAR_CACHE_DIR: /data/avatars
+    volumes:
+      - audio-cache:/data/audio
+      - avatar-cache:/data/avatars
     ports:
       - "8080:8080"
     depends_on:
@@ -31,3 +36,5 @@ services:
 
 volumes:
   postgres-data:
+  audio-cache:
+  avatar-cache:
