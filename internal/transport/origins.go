@@ -55,7 +55,7 @@ func (o Origins) Wrap(next http.Handler) http.Handler {
 		if allowed := o.headerFor(origin); allowed != "" {
 			w.Header().Set("Access-Control-Allow-Origin", allowed)
 			w.Header().Set("Vary", "Origin")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
 			w.Header().Set("Access-Control-Max-Age", "86400")
 			if allowed != "*" {
@@ -66,8 +66,24 @@ func (o Origins) Wrap(next http.Handler) http.Handler {
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if !readOnly(r.Method) && !o.trusted(r) {
+			http.Error(w, "origin not allowed", http.StatusForbidden)
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func readOnly(method string) bool {
+	return method == http.MethodGet || method == http.MethodHead
+}
+
+func (o Origins) trusted(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" || o.Any() || o.allows(origin) {
+		return true
+	}
+	return hostOf(origin) == r.Host
 }
 
 func (o Origins) headerFor(origin string) string {

@@ -37,19 +37,12 @@ type Reveal struct {
 }
 
 type Mask struct {
-	Title  string `json:"title"`
-	Artist string `json:"artist,omitempty"`
+	Title  int `json:"title"`
+	Artist int `json:"artist,omitempty"`
 }
 
-const maskWord = "____"
-
-func maskOf(value string) string {
-	fields := strings.Fields(value)
-	shapes := make([]string, 0, len(fields))
-	for range fields {
-		shapes = append(shapes, maskWord)
-	}
-	return strings.Join(shapes, " ")
+func wordsIn(value string) int {
+	return len(strings.Fields(value))
 }
 
 type Track struct {
@@ -91,7 +84,7 @@ func (o TitleObjective) Reveal() Reveal {
 }
 
 func (o TitleObjective) Mask() Mask {
-	return Mask{Title: maskOf(o.Title), Artist: maskOf(o.Artist)}
+	return Mask{Title: wordsIn(o.Title), Artist: wordsIn(o.Artist)}
 }
 
 func (o TitleObjective) Judge(guess string) matching.Verdict {

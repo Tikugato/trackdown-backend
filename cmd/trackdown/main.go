@@ -204,7 +204,7 @@ func authConfig(cfg config.Config) auth.Config {
 		ClientID:     cfg.DiscordClientID,
 		ClientSecret: cfg.DiscordClientSecret,
 		RedirectURL:  cfg.DiscordRedirectURL,
-		ReturnURL:    cfg.AuthReturnURL,
+		ReturnURLs:   cfg.AuthReturnURLs,
 		CookieDomain: cfg.AuthCookieDomain,
 		SessionLife:  cfg.AuthSessionLife,
 		Secure:       cfg.Production(),

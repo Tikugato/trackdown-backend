@@ -33,7 +33,7 @@ type Config struct {
 	DiscordClientID     string
 	DiscordClientSecret string
 	DiscordRedirectURL  string
-	AuthReturnURL       string
+	AuthReturnURLs      []string
 	AuthCookieDomain    string
 	AuthSessionLife     time.Duration
 	AvatarCacheDir      string
@@ -67,7 +67,7 @@ func Load() (Config, error) {
 		DiscordClientID:     os.Getenv("DISCORD_CLIENT_ID"),
 		DiscordClientSecret: os.Getenv("DISCORD_CLIENT_SECRET"),
 		DiscordRedirectURL:  l.absoluteURL("DISCORD_REDIRECT_URL"),
-		AuthReturnURL:       l.absoluteURL("AUTH_RETURN_URL"),
+		AuthReturnURLs:      l.absoluteURLList("AUTH_RETURN_URL"),
 		AuthCookieDomain:    os.Getenv("AUTH_COOKIE_DOMAIN"),
 		AuthSessionLife:     l.duration("AUTH_SESSION_LIFE", 30*24*time.Hour),
 		AvatarCacheDir:      l.text("AVATAR_CACHE_DIR", "data/avatars"),
@@ -185,15 +185,36 @@ func (l *loader) absoluteURL(name string) string {
 	return value
 }
 
+func (l *loader) absoluteURLList(name string) []string {
+	var list []string
+	for _, entry := range strings.Split(os.Getenv(name), ",") {
+		value := strings.TrimSpace(entry)
+		if value == "" {
+			continue
+		}
+		parsed, err := url.Parse(value)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			l.reject("%s entries must be absolute URLs such as https://trackdown.tikugato.dev, got %q", name, value)
+			continue
+		}
+		list = append(list, value)
+	}
+	return list
+}
+
 func (l *loader) discordComplete(cfg Config) {
 	if cfg.DiscordClientID == "" && cfg.DiscordClientSecret == "" {
 		return
+	}
+	var returns string
+	if len(cfg.AuthReturnURLs) > 0 {
+		returns = cfg.AuthReturnURLs[0]
 	}
 	needed := [][2]string{
 		{"DISCORD_CLIENT_ID", cfg.DiscordClientID},
 		{"DISCORD_CLIENT_SECRET", cfg.DiscordClientSecret},
 		{"DISCORD_REDIRECT_URL", cfg.DiscordRedirectURL},
-		{"AUTH_RETURN_URL", cfg.AuthReturnURL},
+		{"AUTH_RETURN_URL", returns},
 	}
 	var missing []string
 	for _, pair := range needed {

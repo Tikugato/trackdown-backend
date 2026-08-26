@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
@@ -469,8 +468,8 @@ func TestRoundEndRevealsTheTrackAndNothingBefore(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	started := waitFor[RoundStarted](t, events)
-	if started.Mask.Title != "" {
-		t.Errorf("mask %q was sent with masking disabled", started.Mask.Title)
+	if started.Mask.Title != 0 {
+		t.Errorf("mask %d was sent with masking disabled", started.Mask.Title)
 	}
 
 	if _, err := made.Guess(ctx, alice.ID, "song 1"); err != nil {
@@ -506,26 +505,20 @@ func TestTimeoutStillRevealsTheTrack(t *testing.T) {
 	}
 }
 
-func TestMaskGivesShapeOnly(t *testing.T) {
-	if got := maskOf("Bubblegum Bitch"); got != "____ ____" {
-		t.Errorf("mask = %q, want a fixed width per word so lengths never leak", got)
+func TestMaskGivesWordCountOnly(t *testing.T) {
+	if got := wordsIn("Bubblegum Bitch"); got != 2 {
+		t.Errorf("mask = %d, want a count of words and nothing about their lengths", got)
 	}
-	if got := maskOf("M◇◇nlit"); got != "____" {
-		t.Errorf("mask = %q, want one fixed-width word", got)
+	if got := wordsIn("M◇◇nlit"); got != 1 {
+		t.Errorf("mask = %d, want one word", got)
 	}
-	if got := maskOf("a"); got != "____" {
-		t.Errorf("mask = %q, want a one-letter word to look like any other", got)
-	}
-	if maskOf("Snow") == maskOf("Bubblegum") {
-		t.Log("both single words mask identically, which is the point")
-	}
-	for _, title := range []string{"Snow", "Bubblegum", "Extraordinary"} {
-		if got := maskOf(title); got != "____" {
-			t.Errorf("mask of %q = %q, want every single-word title to look the same", title, got)
+	for _, title := range []string{"a", "Snow", "Bubblegum", "Extraordinary"} {
+		if got := wordsIn(title); got != 1 {
+			t.Errorf("mask of %q = %d, want every single-word title to count the same", title, got)
 		}
 	}
-	if got := maskOf(""); got != "" {
-		t.Errorf("mask of nothing = %q, want empty", got)
+	if got := wordsIn(""); got != 0 {
+		t.Errorf("mask of nothing = %d, want zero", got)
 	}
 
 	ctx := context.Background()
@@ -537,11 +530,8 @@ func TestMaskGivesShapeOnly(t *testing.T) {
 		t.Fatalf("start: %v", err)
 	}
 	started := waitFor[RoundStarted](t, events)
-	if started.Mask.Title != "____ ____" {
-		t.Errorf("mask = %q, want two fixed-width words", started.Mask.Title)
-	}
-	if strings.ContainsAny(started.Mask.Title, "songSONG1") {
-		t.Errorf("mask %q leaks characters of the answer", started.Mask.Title)
+	if started.Mask.Title != 2 {
+		t.Errorf("mask = %d, want two words", started.Mask.Title)
 	}
 }
 

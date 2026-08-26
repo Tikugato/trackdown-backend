@@ -77,3 +77,25 @@ func TestWebsocketAndHTTPShareOnePolicy(t *testing.T) {
 		t.Error("a wide open policy should hand the websocket no patterns and skip verification instead")
 	}
 }
+
+func TestUnsafeMethodsNeedATrustedOrigin(t *testing.T) {
+	policy := NewOrigins("https://trackdown.tikugato.dev, https://pablorv.com")
+
+	for _, origin := range []string{"https://trackdown.tikugato.dev", "https://pablorv.com"} {
+		if got := probe(t, policy, http.MethodPost, origin); got.Code != http.StatusOK {
+			t.Errorf("a listed origin posting got %d, want 200", got.Code)
+		}
+	}
+	if got := probe(t, policy, http.MethodPost, "https://evil.example"); got.Code != http.StatusForbidden {
+		t.Errorf("a form post from an unlisted origin got %d, want 403", got.Code)
+	}
+	if got := probe(t, policy, http.MethodPost, "http://example.com"); got.Code != http.StatusOK {
+		t.Errorf("a same origin post got %d, want 200", got.Code)
+	}
+	if got := probe(t, policy, http.MethodPost, ""); got.Code != http.StatusOK {
+		t.Errorf("a request with no Origin header got %d, want 200 so non browser clients still work", got.Code)
+	}
+	if got := probe(t, policy, http.MethodGet, "https://evil.example"); got.Code != http.StatusOK {
+		t.Errorf("a read only request got %d, want 200, CORS already stops the response being read", got.Code)
+	}
+}

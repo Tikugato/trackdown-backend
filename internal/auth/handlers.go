@@ -5,6 +5,9 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/tikugato/trackdown-backend/internal/lobby"
@@ -38,31 +41,34 @@ func (a *Auth) me(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
+	index := a.returnIndex(r.URL.Query().Get("return"))
 	if a.seated(r) {
-		a.bounce(w, r, "in_lobby")
+		a.bounce(w, r, index, "in_lobby")
 		return
 	}
-	state, err := newToken()
+	token, err := newToken()
 	if err != nil {
 		a.log.ErrorContext(r.Context(), "could not start a login", "error", err)
-		a.bounce(w, r, "failed")
+		a.bounce(w, r, index, "failed")
 		return
 	}
+	state := strconv.Itoa(index) + "." + token
 	http.SetCookie(w, a.cookie(stateCookie, state, stateLife))
 	http.Redirect(w, r, a.oauth.AuthCodeURL(state), http.StatusFound)
 }
 
 func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
+	index := statedIndex(r)
 	http.SetCookie(w, a.clear(stateCookie))
 	player, token, err := a.completeLogin(r)
 	if err != nil {
 		a.log.WarnContext(r.Context(), "discord login failed", "error", err)
-		a.bounce(w, r, "failed")
+		a.bounce(w, r, index, "failed")
 		return
 	}
 	http.SetCookie(w, a.cookie(sessionCookie, token, a.cfg.SessionLife))
 	a.log.InfoContext(r.Context(), "player signed in", "player", player.ID)
-	a.bounce(w, r, "ok")
+	a.bounce(w, r, index, "ok")
 }
 
 func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
@@ -141,12 +147,48 @@ func (a *Auth) seated(r *http.Request) bool {
 	return a.seats.SeatedAnywhere(ctx, playerID)
 }
 
-func (a *Auth) bounce(w http.ResponseWriter, r *http.Request, outcome string) {
-	target := *a.returnTo
+func (a *Auth) bounce(w http.ResponseWriter, r *http.Request, index int, outcome string) {
+	target := *a.returnAt(index)
 	query := target.Query()
 	query.Set("login", outcome)
 	target.RawQuery = query.Encode()
 	http.Redirect(w, r, target.String(), http.StatusFound)
+}
+
+func (a *Auth) returnAt(index int) *url.URL {
+	if index < 0 || index >= len(a.returns) {
+		return a.returns[0]
+	}
+	return a.returns[index]
+}
+
+func (a *Auth) returnIndex(raw string) int {
+	parsed, err := url.Parse(raw)
+	if raw == "" || err != nil || parsed.Host == "" {
+		return 0
+	}
+	for i, target := range a.returns {
+		if strings.EqualFold(target.Scheme, parsed.Scheme) && strings.EqualFold(target.Host, parsed.Host) {
+			return i
+		}
+	}
+	return 0
+}
+
+func statedIndex(r *http.Request) int {
+	cookie, err := r.Cookie(stateCookie)
+	if err != nil {
+		return 0
+	}
+	prefix, _, found := strings.Cut(cookie.Value, ".")
+	if !found {
+		return 0
+	}
+	index, err := strconv.Atoi(prefix)
+	if err != nil {
+		return 0
+	}
+	return index
 }
 
 func matchState(r *http.Request) error {

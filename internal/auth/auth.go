@@ -39,7 +39,7 @@ type Config struct {
 	ClientID     string
 	ClientSecret string
 	RedirectURL  string
-	ReturnURL    string
+	ReturnURLs   []string
 	CookieDomain string
 	SessionLife  time.Duration
 	Secure       bool
@@ -58,30 +58,33 @@ type Seating interface {
 }
 
 type Auth struct {
-	cfg      Config
-	oauth    *oauth2.Config
-	people   *store
-	seats    Seating
-	avatars  Mirrorer
-	returnTo *url.URL
-	userURL  string
-	log      *slog.Logger
+	cfg     Config
+	oauth   *oauth2.Config
+	people  *store
+	seats   Seating
+	avatars Mirrorer
+	returns []*url.URL
+	userURL string
+	log     *slog.Logger
 }
 
 func New(cfg Config, pool db.Queryer, seats Seating, mirrorer Mirrorer, log *slog.Logger) (*Auth, error) {
-	returnTo, err := url.Parse(cfg.ReturnURL)
+	returns, err := parseReturns(cfg.ReturnURLs)
 	if err != nil {
-		return nil, fmt.Errorf("parse auth return url: %w", err)
+		return nil, err
+	}
+	if cfg.Enabled() && len(returns) == 0 {
+		return nil, fmt.Errorf("discord login needs at least one return url")
 	}
 	return &Auth{
-		cfg:      cfg,
-		oauth:    discordOAuth(cfg),
-		people:   &store{pool: pool},
-		seats:    seats,
-		avatars:  mirrorer,
-		returnTo: returnTo,
-		userURL:  discordUserURL,
-		log:      log,
+		cfg:     cfg,
+		oauth:   discordOAuth(cfg),
+		people:  &store{pool: pool},
+		seats:   seats,
+		avatars: mirrorer,
+		returns: returns,
+		userURL: discordUserURL,
+		log:     log,
 	}, nil
 }
 
@@ -104,8 +107,27 @@ func (a *Auth) cookie(name, value string, life time.Duration) *http.Cookie {
 		MaxAge:   int(life.Seconds()),
 		HttpOnly: true,
 		Secure:   a.cfg.Secure,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: a.sameSite(),
 	}
+}
+
+func (a *Auth) sameSite() http.SameSite {
+	if a.cfg.Secure {
+		return http.SameSiteNoneMode
+	}
+	return http.SameSiteLaxMode
+}
+
+func parseReturns(raw []string) ([]*url.URL, error) {
+	targets := make([]*url.URL, 0, len(raw))
+	for _, entry := range raw {
+		parsed, err := url.Parse(entry)
+		if err != nil {
+			return nil, fmt.Errorf("parse auth return url %q: %w", entry, err)
+		}
+		targets = append(targets, parsed)
+	}
+	return targets, nil
 }
 
 func (a *Auth) clear(name string) *http.Cookie {

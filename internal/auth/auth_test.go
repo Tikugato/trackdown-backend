@@ -73,7 +73,7 @@ func newAuthWith(t *testing.T, pool *pgxpool.Pool, seats Seating, user discordUs
 		ClientID:     "client",
 		ClientSecret: "secret",
 		RedirectURL:  "https://api.trackdown.test/auth/discord/callback",
-		ReturnURL:    returnURL,
+		ReturnURLs:   []string{returnURL},
 		SessionLife:  time.Hour,
 	}, pool, seats, mirrorer, quiet())
 	if err != nil {
@@ -299,8 +299,8 @@ func TestTheSessionCookieIsLockedDown(t *testing.T) {
 		if cookie.Name != sessionCookie {
 			continue
 		}
-		if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteLaxMode || cookie.Path != "/" {
-			t.Errorf("session cookie = %+v, want HttpOnly, Secure, SameSite=Lax and Path=/", cookie)
+		if !cookie.HttpOnly || !cookie.Secure || cookie.SameSite != http.SameSiteNoneMode || cookie.Path != "/" {
+			t.Errorf("session cookie = %+v, want HttpOnly, Secure, SameSite=None and Path=/", cookie)
 		}
 	}
 }
@@ -428,5 +428,60 @@ func TestAMemberWithoutAnAvatarGetsNone(t *testing.T) {
 	}
 	if player.Avatar != "" {
 		t.Errorf("avatar = %q, want empty so the client falls back to the colour block", player.Avatar)
+	}
+}
+
+func twoSiteAuth(t *testing.T) *Auth {
+	t.Helper()
+	made, err := New(Config{
+		ClientID:     "client",
+		ClientSecret: "secret",
+		RedirectURL:  "https://api.trackdown.test/auth/discord/callback",
+		ReturnURLs:   []string{returnURL, "https://pablorv.test/"},
+		SessionLife:  time.Hour,
+	}, nil, nil, nil, quiet())
+	if err != nil {
+		t.Fatalf("build auth: %v", err)
+	}
+	return made
+}
+
+func TestLoginRemembersWhichSiteItStartedFrom(t *testing.T) {
+	service := twoSiteAuth(t)
+
+	request := httptest.NewRequest(http.MethodGet, "/auth/discord/login?return=https://pablorv.test", nil)
+	recorder := httptest.NewRecorder()
+	service.login(recorder, request)
+
+	var state string
+	for _, cookie := range recorder.Result().Cookies() {
+		if cookie.Name == stateCookie {
+			state = cookie.Value
+		}
+	}
+	if !strings.HasPrefix(state, "1.") {
+		t.Fatalf("state = %q, want it to carry the index of the second return url", state)
+	}
+
+	back := httptest.NewRequest(http.MethodGet, "/auth/discord/callback", nil)
+	back.AddCookie(&http.Cookie{Name: stateCookie, Value: state})
+	landing := httptest.NewRecorder()
+	service.bounce(landing, back, statedIndex(back), "ok")
+
+	if got := landing.Header().Get("Location"); !strings.HasPrefix(got, "https://pablorv.test/") {
+		t.Errorf("landed on %q, want the site the login started from", got)
+	}
+}
+
+func TestAnUnlistedReturnFallsBackToTheFirstSite(t *testing.T) {
+	service := twoSiteAuth(t)
+
+	for _, raw := range []string{"", "https://evil.example", "nonsense"} {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/auth/discord/callback", nil)
+		service.bounce(recorder, request, service.returnIndex(raw), "ok")
+		if got := recorder.Header().Get("Location"); !strings.HasPrefix(got, returnURL) {
+			t.Errorf("return %q landed on %q, want the first configured site", raw, got)
+		}
 	}
 }

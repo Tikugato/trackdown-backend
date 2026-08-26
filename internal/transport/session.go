@@ -342,7 +342,7 @@ func (s *session) hintValue(hint lobby.HintRevealed) string {
 }
 
 func maskData(mask lobby.Mask) *lobby.Mask {
-	if mask.Title == "" {
+	if mask.Title == 0 {
 		return nil
 	}
 	return &mask
