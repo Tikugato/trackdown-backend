@@ -654,3 +654,23 @@ func TestAWalkThatReturnsNothingDelistsNothing(t *testing.T) {
 		t.Errorf("%d maps still current, want all 3", current)
 	}
 }
+
+func TestSongRowDropsASubtitleTheTitleAlreadyCarries(t *testing.T) {
+	echoed := RankedMap{Hash: "FFFF", Title: "Green Light (Freemasons Remix)", Subtitle: "Freemasons Remix", Duration: time.Minute}
+	row, ok := songRow(echoed, nil, nil)
+	if !ok {
+		t.Fatal("a complete map must produce a row")
+	}
+	if row.row.Subtitle != nil {
+		t.Errorf("subtitle = %q, want it dropped as a repeat of the title", *row.row.Subtitle)
+	}
+
+	distinct := RankedMap{Hash: "GGGG", Title: "Green Light", Subtitle: "Freemasons Remix", Duration: time.Minute}
+	row, ok = songRow(distinct, nil, nil)
+	if !ok {
+		t.Fatal("a complete map must produce a row")
+	}
+	if row.row.Subtitle == nil || *row.row.Subtitle != "Freemasons Remix" {
+		t.Errorf("subtitle = %v, want the remix kept", row.row.Subtitle)
+	}
+}
