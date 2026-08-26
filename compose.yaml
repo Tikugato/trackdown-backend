@@ -20,7 +20,7 @@ services:
     build: .
     environment:
       DATABASE_URL: postgres://trackdown:trackdown@postgres:5432/trackdown?sslmode=disable
-      LISTEN_ADDR: ":8081"
+      LISTEN_ADDR: ":8080"
       ENVIRONMENT: development
       LOG_LEVEL: info
       AUDIO_CACHE_DIR: /data/audio
@@ -29,7 +29,7 @@ services:
       - audio-cache:/data/audio
       - avatar-cache:/data/avatars
     ports:
-      - "8080:8081"
+      - "8080:8080"
     depends_on:
       postgres:
         condition: service_healthy
