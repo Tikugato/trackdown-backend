@@ -385,7 +385,7 @@ func ListPools(ctx context.Context, q Queryer) ([]PoolInfo, error) {
 			WHERE sd.source_id = p.source_id
 		) spread ON true
 		WHERE p.is_public AND p.song_count > 0
-		ORDER BY p.name`)
+		ORDER BY p.song_count DESC, p.name`)
 	if err != nil {
 		return nil, fmt.Errorf("list pools: %w", err)
 	}
