@@ -48,7 +48,7 @@ func syncedPool(t *testing.T, catalogue []RankedMap) (*pgxpool.Pool, *Picker, st
 		t.Fatalf("reconcile: %v", err)
 	}
 	var poolID string
-	if err := pool.QueryRow(context.Background(), `SELECT id FROM pool WHERE slug = 'accsaber-ranked'`).Scan(&poolID); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT id FROM pool WHERE slug = 'accsaber'`).Scan(&poolID); err != nil {
 		t.Fatal(err)
 	}
 	return pool, NewPicker(pool, []RankedSource{source}, nil), poolID
@@ -136,7 +136,7 @@ func TestASongPassesIfAnySelectedPoolAllowsIt(t *testing.T) {
 		t.Fatalf("scoresaber reconcile: %v", err)
 	}
 	var ssPool string
-	if err := pool.QueryRow(context.Background(), `SELECT id FROM pool WHERE slug = 'scoresaber-ranked'`).Scan(&ssPool); err != nil {
+	if err := pool.QueryRow(context.Background(), `SELECT id FROM pool WHERE slug = 'scoresaber'`).Scan(&ssPool); err != nil {
 		t.Fatal(err)
 	}
 	nine := 9.0
@@ -161,7 +161,7 @@ func TestPoolsReportRatingSpreadAndCategories(t *testing.T) {
 		JOIN source src ON src.id = p.source_id
 		JOIN pool_song ps ON ps.pool_id = p.id
 		JOIN song_difficulty sd ON sd.song_id = ps.song_id AND sd.source_id = p.source_id
-		WHERE p.slug = 'accsaber-ranked' GROUP BY src.rating_kind`).Scan(&rating, &low, &high, &categories)
+		WHERE p.slug = 'accsaber' GROUP BY src.rating_kind`).Scan(&rating, &low, &high, &categories)
 	if err != nil {
 		t.Fatal(err)
 	}

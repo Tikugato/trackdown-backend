@@ -120,7 +120,7 @@ func NewScoreSaberClient(beatSaver *BeatSaverClient, userAgent string, minInterv
 func (c *ScoreSaberClient) Kind() string { return scoreSaberKind }
 
 func (c *ScoreSaberClient) Pool() PoolSpec {
-	return PoolSpec{Slug: "scoresaber-ranked", Name: "ScoreSaber", Blurb: "Every map currently ranked on ScoreSaber."}
+	return PoolSpec{Slug: "scoresaber", Name: "ScoreSaber", Blurb: "Every map currently ranked on ScoreSaber."}
 }
 
 func (c *ScoreSaberClient) rankedPage(ctx context.Context, page int, newestFirst bool) (scoreSaberPage, error) {

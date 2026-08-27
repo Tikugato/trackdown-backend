@@ -37,7 +37,7 @@ type fakeSource struct {
 func (f *fakeSource) Kind() string { return f.kind }
 
 func (f *fakeSource) Pool() PoolSpec {
-	return PoolSpec{Slug: f.kind + "-ranked", Name: f.kind + " ranked", Blurb: "a test pool"}
+	return PoolSpec{Slug: f.kind, Name: f.kind + " ranked", Blurb: "a test pool"}
 }
 
 func (f *fakeSource) EachRanked(_ context.Context, newestFirst bool, visit func([]RankedMap) (bool, error)) error {
@@ -478,7 +478,7 @@ func TestTwoSourcesShareOneSongRow(t *testing.T) {
 		SELECT count(*) FROM pool_song ps
 		JOIN pool p ON p.id = ps.pool_id
 		JOIN song s ON s.id = ps.song_id
-		WHERE p.slug = 'beatleader-ranked' AND s.audio_hash = $1`, strings.ToLower(shared.Hash)).Scan(&stillInBeatLeader)
+		WHERE p.slug = 'beatleader' AND s.audio_hash = $1`, strings.ToLower(shared.Hash)).Scan(&stillInBeatLeader)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +503,7 @@ func TestRatingHintComesFromTheRoundsOwnSource(t *testing.T) {
 	}
 
 	var accPool string
-	if err := pool.QueryRow(ctx, `SELECT id FROM pool WHERE slug = 'accsaber-ranked'`).Scan(&accPool); err != nil {
+	if err := pool.QueryRow(ctx, `SELECT id FROM pool WHERE slug = 'accsaber'`).Scan(&accPool); err != nil {
 		t.Fatal(err)
 	}
 	picker := NewPicker(pool, []RankedSource{starSource, complexitySource}, nil)
@@ -628,7 +628,7 @@ func TestAWalkThatFailsHalfwayKeepsThePagesBeforeIt(t *testing.T) {
 	if songs := count(t, pool, `SELECT count(*) FROM song`); songs != 4 {
 		t.Errorf("kept %d songs after two good pages, want 4", songs)
 	}
-	if size := count(t, pool, `SELECT song_count FROM pool WHERE slug = scoresaber-ranked`); size != 4 {
+	if size := count(t, pool, `SELECT song_count FROM pool WHERE slug = 'scoresaber'`); size != 4 {
 		t.Errorf("pool shows %d songs, want 4 so it is playable while the rest arrives", size)
 	}
 }

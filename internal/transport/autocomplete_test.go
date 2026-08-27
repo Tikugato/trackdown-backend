@@ -132,7 +132,7 @@ func listPools(t *testing.T, pool *pgxpool.Pool) []db.PoolInfo {
 
 func TestPoolsListsWhatALobbyCanActuallyUse(t *testing.T) {
 	pool := testPool(t)
-	ranked := seedPool(t, pool, "scoresaber-ranked", "ScoreSaber", "ranked", 2099, true)
+	ranked := seedPool(t, pool, "scoresaber", "ScoreSaber", "ranked", 2099, true)
 	seedPool(t, pool, "curated-mix", "Curated Mix", "curated", 40, true)
 	seedPool(t, pool, "someones-private", "Private", "curated", 12, false)
 	seedPool(t, pool, "still-building", "Empty", "curated", 0, true)
@@ -154,7 +154,7 @@ func TestPoolsListsWhatALobbyCanActuallyUse(t *testing.T) {
 	if found.ID == "" {
 		t.Fatal("the ranked pool is missing")
 	}
-	if found.Slug != "scoresaber-ranked" || found.Kind != "ranked" || found.SongCount != 2099 {
+	if found.Slug != "scoresaber" || found.Kind != "ranked" || found.SongCount != 2099 {
 		t.Errorf("ranked pool = %+v, want the fields a lobby screen needs", found)
 	}
 	if found.Description == "" {
