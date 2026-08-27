@@ -332,6 +332,53 @@ func mustState(t *testing.T, service *Service, who lobby.Player, poolID string, 
 	return view
 }
 
+func TestDailyBoardTiesPlayersWhoMatchOnPointsAndHints(t *testing.T) {
+	service, made, pool := newService(t)
+	ctx := context.Background()
+	first := lobby.Player{ID: db.NewID(), Name: "First"}
+	second := lobby.Player{ID: db.NewID(), Name: "Second"}
+	behind := lobby.Player{ID: db.NewID(), Name: "Behind"}
+
+	view, err := service.State(ctx, first, made.poolID)
+	if err != nil {
+		t.Fatalf("State: %v", err)
+	}
+	title := answer(t, view)
+	for _, who := range []lobby.Player{first, second} {
+		if _, err := service.Guess(ctx, who, made.poolID, title); err != nil {
+			t.Fatalf("Guess: %v", err)
+		}
+	}
+	if _, err := service.Skip(ctx, behind, made.poolID); err != nil {
+		t.Fatalf("Skip: %v", err)
+	}
+	if _, err := service.Guess(ctx, behind, made.poolID, title); err != nil {
+		t.Fatalf("Guess: %v", err)
+	}
+
+	board, err := db.DailyBoard(ctx, pool, db.BoardFilter{Since: "day", PoolIDs: []string{made.poolID}}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyBoard: %v", err)
+	}
+	if len(board) != 3 {
+		t.Fatalf("board has %d rows, want 3: %+v", len(board), board)
+	}
+	if board[0].Place != 1 || board[1].Place != 1 {
+		t.Errorf("places = %d and %d, want both 1 because points and hints match", board[0].Place, board[1].Place)
+	}
+	if board[0].PlayerID != first.ID || board[1].PlayerID != second.ID {
+		t.Errorf("tied rows = %s then %s, want the earlier solver listed first", board[0].Name, board[1].Name)
+	}
+	if board[2].Place != 3 {
+		t.Errorf("third place = %d, want 3 so a tie of two skips second", board[2].Place)
+	}
+	for _, row := range board {
+		if row.SolvedAt == nil || row.SolvedAt.IsZero() {
+			t.Errorf("%s has no solved_at, the board cannot show how long ago it happened", row.Name)
+		}
+	}
+}
+
 func TestDailyBoardRanksByClipLengthThenHintsAndFiltersByFriends(t *testing.T) {
 	service, made, pool := newService(t)
 	ctx := context.Background()

@@ -48,6 +48,8 @@ type DailyEntry struct {
 	Solved    int    `json:"solved"`
 	Hints     int    `json:"hints"`
 	FastestMS int    `json:"fastest_ms"`
+
+	SolvedAt *time.Time `json:"solved_at,omitempty"`
 }
 
 type DailyBucket struct {
@@ -219,15 +221,15 @@ func DailyBoard(ctx context.Context, q Queryer, f BoardFilter, ladderSteps, limi
 			WHERE %s
 			GROUP BY da.player_id
 		), placed AS (
-			SELECT s.*, rank() OVER (ORDER BY s.points DESC, s.hints, s.first_solved) AS place FROM scored s
+			SELECT s.*, rank() OVER (ORDER BY s.points DESC, s.hints) AS place FROM scored s
 		)
 		SELECT p.display_name, coalesce(p.colour, ''), coalesce(a.checksum, ''), c.player_id,
-		       c.points, c.played, c.solved, c.hints, coalesce(c.fastest_ms, 0), c.place
+		       c.points, c.played, c.solved, c.hints, coalesce(c.fastest_ms, 0), c.place, c.first_solved
 		FROM placed c
 		JOIN player p ON p.id = c.player_id
 		LEFT JOIN asset a ON a.id = p.avatar_asset_id
 		WHERE %s
-		ORDER BY c.place, p.display_name
+		ORDER BY c.place, c.first_solved, p.display_name
 		LIMIT $%d OFFSET $%d`, steps, c.Where(), search, c.Next(), c.Next()+1)
 	rows, err := q.Query(ctx, query, append(c.args, limit, offset)...)
 	if err != nil {
@@ -236,7 +238,7 @@ func DailyBoard(ctx context.Context, q Queryer, f BoardFilter, ladderSteps, limi
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (DailyEntry, error) {
 		var entry DailyEntry
 		err := row.Scan(&entry.Name, &entry.Colour, &entry.Avatar, &entry.PlayerID,
-			&entry.Points, &entry.Played, &entry.Solved, &entry.Hints, &entry.FastestMS, &entry.Place)
+			&entry.Points, &entry.Played, &entry.Solved, &entry.Hints, &entry.FastestMS, &entry.Place, &entry.SolvedAt)
 		return entry, err
 	})
 	if entries == nil {
