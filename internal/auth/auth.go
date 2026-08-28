@@ -38,7 +38,7 @@ var (
 type Config struct {
 	ClientID     string
 	ClientSecret string
-	RedirectURL  string
+	RedirectURLs []string
 	ReturnURLs   []string
 	CookieDomain string
 	SessionLife  time.Duration
@@ -57,23 +57,28 @@ type Seating interface {
 	SeatedAnywhere(ctx context.Context, playerID string) bool
 }
 
+type site struct {
+	landing  *url.URL
+	callback string
+}
+
 type Auth struct {
 	cfg     Config
 	oauth   *oauth2.Config
 	people  *store
 	seats   Seating
 	avatars Mirrorer
-	returns []*url.URL
+	sites   []site
 	userURL string
 	log     *slog.Logger
 }
 
 func New(cfg Config, pool db.Queryer, seats Seating, mirrorer Mirrorer, log *slog.Logger) (*Auth, error) {
-	returns, err := parseReturns(cfg.ReturnURLs)
+	sites, err := parseSites(cfg.ReturnURLs, cfg.RedirectURLs)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Enabled() && len(returns) == 0 {
+	if cfg.Enabled() && len(sites) == 0 {
 		return nil, fmt.Errorf("discord login needs at least one return url")
 	}
 	return &Auth{
@@ -82,7 +87,7 @@ func New(cfg Config, pool db.Queryer, seats Seating, mirrorer Mirrorer, log *slo
 		people:  &store{pool: pool},
 		seats:   seats,
 		avatars: mirrorer,
-		returns: returns,
+		sites:   sites,
 		userURL: discordUserURL,
 		log:     log,
 	}, nil
@@ -118,16 +123,19 @@ func (a *Auth) sameSite() http.SameSite {
 	return http.SameSiteLaxMode
 }
 
-func parseReturns(raw []string) ([]*url.URL, error) {
-	targets := make([]*url.URL, 0, len(raw))
-	for _, entry := range raw {
+func parseSites(returns, redirects []string) ([]site, error) {
+	if len(returns) != len(redirects) {
+		return nil, fmt.Errorf("every return url needs its own discord callback, got %d and %d", len(returns), len(redirects))
+	}
+	sites := make([]site, 0, len(returns))
+	for index, entry := range returns {
 		parsed, err := url.Parse(entry)
 		if err != nil {
 			return nil, fmt.Errorf("parse auth return url %q: %w", entry, err)
 		}
-		targets = append(targets, parsed)
+		sites = append(sites, site{landing: parsed, callback: redirects[index]})
 	}
-	return targets, nil
+	return sites, nil
 }
 
 func (a *Auth) clear(name string) *http.Cookie {

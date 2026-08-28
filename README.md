@@ -46,9 +46,9 @@ Read from the environment at boot. The process refuses to start if any of it is 
 | `MAINTENANCE_INTERVAL` | no | `24h` | How often partitions, retention, guest scrubbing and session expiry run |
 | `DISCORD_CLIENT_ID` | no | | Set it with the secret to turn Discord login on |
 | `DISCORD_CLIENT_SECRET` | no | | The other half. Setting one without the other refuses to boot |
-| `DISCORD_REDIRECT_URL` | with Discord | | Must match the redirect registered on the Discord app |
+| `DISCORD_REDIRECT_URL` | with Discord | | Comma separated callbacks, one per `AUTH_RETURN_URL` site in the same order. Every one of them has to be registered on the Discord app |
 | `AUTH_RETURN_URL` | with Discord | | Comma separated sites a login may land on. The first is the default, and nothing outside the list is ever redirected to |
-| `AUTH_COOKIE_DOMAIN` | no | host only | Set it only when the cookie has to cover more than the API host |
+| `AUTH_COOKIE_DOMAIN` | no | host only | Set it only when the cookie has to cover more than the API host, and never when the sites sit on different domains, since one domain cannot cover both |
 | `AUTH_SESSION_LIFE` | no | `720h` | How long a login lasts |
 | `AVATAR_CACHE_DIR` | no | `data/avatars` | Where mirrored Discord avatars are kept |
 

@@ -34,7 +34,7 @@ type Config struct {
 	MaintenanceInterval    time.Duration
 	DiscordClientID        string
 	DiscordClientSecret    string
-	DiscordRedirectURL     string
+	DiscordRedirectURLs    []string
 	AuthReturnURLs         []string
 	AuthCookieDomain       string
 	AuthSessionLife        time.Duration
@@ -71,7 +71,7 @@ func Load() (Config, error) {
 		MaintenanceInterval:    l.duration("MAINTENANCE_INTERVAL", 24*time.Hour),
 		DiscordClientID:        env("DISCORD_CLIENT_ID"),
 		DiscordClientSecret:    env("DISCORD_CLIENT_SECRET"),
-		DiscordRedirectURL:     l.absoluteURL("DISCORD_REDIRECT_URL"),
+		DiscordRedirectURLs:    l.absoluteURLList("DISCORD_REDIRECT_URL"),
 		AuthReturnURLs:         l.absoluteURLList("AUTH_RETURN_URL"),
 		AuthCookieDomain:       env("AUTH_COOKIE_DOMAIN"),
 		AuthSessionLife:        l.duration("AUTH_SESSION_LIFE", 30*24*time.Hour),
@@ -193,18 +193,6 @@ func (l *loader) positive(name string, fallback int) int {
 	return value
 }
 
-func (l *loader) absoluteURL(name string) string {
-	value := env(name)
-	if value == "" {
-		return ""
-	}
-	parsed, err := url.Parse(value)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		l.reject("%s must be an absolute URL such as https://trackdown.tikugato.dev, got %q", name, value)
-	}
-	return value
-}
-
 func (l *loader) absoluteURLList(name string) []string {
 	var list []string
 	for _, entry := range strings.Split(env(name), ",") {
@@ -235,15 +223,11 @@ func (l *loader) discordComplete(cfg Config) {
 	if cfg.DiscordClientID == "" && cfg.DiscordClientSecret == "" {
 		return
 	}
-	var returns string
-	if len(cfg.AuthReturnURLs) > 0 {
-		returns = cfg.AuthReturnURLs[0]
-	}
 	needed := [][2]string{
 		{"DISCORD_CLIENT_ID", cfg.DiscordClientID},
 		{"DISCORD_CLIENT_SECRET", cfg.DiscordClientSecret},
-		{"DISCORD_REDIRECT_URL", cfg.DiscordRedirectURL},
-		{"AUTH_RETURN_URL", returns},
+		{"DISCORD_REDIRECT_URL", firstOf(cfg.DiscordRedirectURLs)},
+		{"AUTH_RETURN_URL", firstOf(cfg.AuthReturnURLs)},
 	}
 	var missing []string
 	for _, pair := range needed {
@@ -253,5 +237,16 @@ func (l *loader) discordComplete(cfg Config) {
 	}
 	if len(missing) > 0 {
 		l.reject("Discord login also needs %s", strings.Join(missing, ", "))
+		return
 	}
+	if len(cfg.DiscordRedirectURLs) != len(cfg.AuthReturnURLs) {
+		l.reject("DISCORD_REDIRECT_URL needs one callback per AUTH_RETURN_URL site, in the same order, got %d and %d", len(cfg.DiscordRedirectURLs), len(cfg.AuthReturnURLs))
+	}
+}
+
+func firstOf(list []string) string {
+	if len(list) == 0 {
+		return ""
+	}
+	return list[0]
 }

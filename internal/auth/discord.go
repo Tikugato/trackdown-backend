@@ -36,7 +36,6 @@ func discordOAuth(cfg Config) *oauth2.Config {
 	return &oauth2.Config{
 		ClientID:     cfg.ClientID,
 		ClientSecret: cfg.ClientSecret,
-		RedirectURL:  cfg.RedirectURL,
 		Scopes:       []string{"identify"},
 		Endpoint: oauth2.Endpoint{
 			AuthURL:   discordAuthorizeURL,
@@ -46,11 +45,15 @@ func discordOAuth(cfg Config) *oauth2.Config {
 	}
 }
 
-func (a *Auth) fetchUser(ctx context.Context, code string) (discordUser, error) {
+func (a *Auth) authorizeURL(state, redirect string) string {
+	return a.oauth.AuthCodeURL(state, oauth2.SetAuthURLParam("redirect_uri", redirect))
+}
+
+func (a *Auth) fetchUser(ctx context.Context, code, redirect string) (discordUser, error) {
 	if code == "" {
 		return discordUser{}, errors.New("discord sent no code")
 	}
-	token, err := a.oauth.Exchange(ctx, code)
+	token, err := a.oauth.Exchange(ctx, code, oauth2.SetAuthURLParam("redirect_uri", redirect))
 	if err != nil {
 		return discordUser{}, fmt.Errorf("exchange discord code: %w", err)
 	}

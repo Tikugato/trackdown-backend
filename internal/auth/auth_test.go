@@ -23,7 +23,12 @@ import (
 	"github.com/tikugato/trackdown-backend/internal/lobby"
 )
 
-const returnURL = "https://trackdown.test/"
+const (
+	returnURL      = "https://trackdown.test/"
+	callbackURL    = "https://api.trackdown.test/auth/discord/callback"
+	otherReturnURL = "https://pablorv.test/"
+	otherCallback  = "https://api.pablorv.test/auth/discord/callback"
+)
 
 type seatedEverywhere struct{}
 
@@ -33,10 +38,17 @@ func quiet() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-func fakeDiscord(t *testing.T, user discordUser) *httptest.Server {
+type fakeDiscordServer struct {
+	*httptest.Server
+	redirect string
+}
+
+func fakeDiscord(t *testing.T, user discordUser) *fakeDiscordServer {
 	t.Helper()
+	discord := &fakeDiscordServer{}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /token", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		discord.redirect = r.FormValue("redirect_uri")
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]any{"access_token": "at", "token_type": "Bearer", "expires_in": 3600})
 	})
@@ -44,9 +56,9 @@ func fakeDiscord(t *testing.T, user discordUser) *httptest.Server {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(user)
 	})
-	server := httptest.NewServer(mux)
-	t.Cleanup(server.Close)
-	return server
+	discord.Server = httptest.NewServer(mux)
+	t.Cleanup(discord.Close)
+	return discord
 }
 
 func newAuth(t *testing.T, pool *pgxpool.Pool, seats Seating, user discordUser) *Auth {
@@ -72,7 +84,7 @@ func newAuthWith(t *testing.T, pool *pgxpool.Pool, seats Seating, user discordUs
 	made, err := New(Config{
 		ClientID:     "client",
 		ClientSecret: "secret",
-		RedirectURL:  "https://api.trackdown.test/auth/discord/callback",
+		RedirectURLs: []string{callbackURL},
 		ReturnURLs:   []string{returnURL},
 		SessionLife:  time.Hour,
 	}, pool, seats, mirrorer, quiet())
@@ -436,8 +448,8 @@ func twoSiteAuth(t *testing.T) *Auth {
 	made, err := New(Config{
 		ClientID:     "client",
 		ClientSecret: "secret",
-		RedirectURL:  "https://api.trackdown.test/auth/discord/callback",
-		ReturnURLs:   []string{returnURL, "https://pablorv.test/"},
+		RedirectURLs: []string{callbackURL, otherCallback},
+		ReturnURLs:   []string{returnURL, otherReturnURL},
 		SessionLife:  time.Hour,
 	}, nil, nil, nil, quiet())
 	if err != nil {
@@ -463,6 +475,14 @@ func TestLoginRemembersWhichSiteItStartedFrom(t *testing.T) {
 		t.Fatalf("state = %q, want it to carry the index of the second return url", state)
 	}
 
+	authorize, err := url.Parse(recorder.Header().Get("Location"))
+	if err != nil {
+		t.Fatalf("parse authorize url: %v", err)
+	}
+	if got := authorize.Query().Get("redirect_uri"); got != otherCallback {
+		t.Errorf("redirect_uri = %q, want the callback on the site the login started from", got)
+	}
+
 	back := httptest.NewRequest(http.MethodGet, "/auth/discord/callback", nil)
 	back.AddCookie(&http.Cookie{Name: stateCookie, Value: state})
 	landing := httptest.NewRecorder()
@@ -470,6 +490,20 @@ func TestLoginRemembersWhichSiteItStartedFrom(t *testing.T) {
 
 	if got := landing.Header().Get("Location"); !strings.HasPrefix(got, "https://pablorv.test/") {
 		t.Errorf("landed on %q, want the site the login started from", got)
+	}
+}
+
+func TestTheTokenExchangeUsesTheCallbackOfThatSite(t *testing.T) {
+	service := twoSiteAuth(t)
+	discord := fakeDiscord(t, discordUser{ID: "7", Username: "someone"})
+	service.oauth.Endpoint.TokenURL = discord.URL + "/token"
+	service.userURL = discord.URL + "/me"
+
+	if _, err := service.fetchUser(context.Background(), "abc", service.siteAt(1).callback); err != nil {
+		t.Fatalf("fetch user: %v", err)
+	}
+	if discord.redirect != otherCallback {
+		t.Errorf("exchange sent redirect_uri %q, want the callback of the site the login started from", discord.redirect)
 	}
 }
 

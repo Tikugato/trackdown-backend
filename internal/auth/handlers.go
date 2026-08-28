@@ -54,13 +54,13 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 	}
 	state := strconv.Itoa(index) + "." + token
 	http.SetCookie(w, a.cookie(stateCookie, state, stateLife))
-	http.Redirect(w, r, a.oauth.AuthCodeURL(state), http.StatusFound)
+	http.Redirect(w, r, a.authorizeURL(state, a.siteAt(index).callback), http.StatusFound)
 }
 
 func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 	index := statedIndex(r)
 	http.SetCookie(w, a.clear(stateCookie))
-	player, token, err := a.completeLogin(r)
+	player, token, err := a.completeLogin(r, index)
 	if err != nil {
 		a.log.WarnContext(r.Context(), "discord login failed", "error", err)
 		a.bounce(w, r, index, "failed")
@@ -83,14 +83,14 @@ func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *Auth) completeLogin(r *http.Request) (lobby.Player, string, error) {
+func (a *Auth) completeLogin(r *http.Request, index int) (lobby.Player, string, error) {
 	if err := matchState(r); err != nil {
 		return lobby.Player{}, "", err
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), upstreamTimeout)
 	defer cancel()
 
-	who, err := a.fetchUser(ctx, r.URL.Query().Get("code"))
+	who, err := a.fetchUser(ctx, r.URL.Query().Get("code"), a.siteAt(index).callback)
 	if err != nil {
 		return lobby.Player{}, "", err
 	}
@@ -148,18 +148,18 @@ func (a *Auth) seated(r *http.Request) bool {
 }
 
 func (a *Auth) bounce(w http.ResponseWriter, r *http.Request, index int, outcome string) {
-	target := *a.returnAt(index)
+	target := *a.siteAt(index).landing
 	query := target.Query()
 	query.Set("login", outcome)
 	target.RawQuery = query.Encode()
 	http.Redirect(w, r, target.String(), http.StatusFound)
 }
 
-func (a *Auth) returnAt(index int) *url.URL {
-	if index < 0 || index >= len(a.returns) {
-		return a.returns[0]
+func (a *Auth) siteAt(index int) site {
+	if index < 0 || index >= len(a.sites) {
+		return a.sites[0]
 	}
-	return a.returns[index]
+	return a.sites[index]
 }
 
 func (a *Auth) returnIndex(raw string) int {
@@ -167,8 +167,8 @@ func (a *Auth) returnIndex(raw string) int {
 	if raw == "" || err != nil || parsed.Host == "" {
 		return 0
 	}
-	for i, target := range a.returns {
-		if strings.EqualFold(target.Scheme, parsed.Scheme) && strings.EqualFold(target.Host, parsed.Host) {
+	for i, target := range a.sites {
+		if strings.EqualFold(target.landing.Scheme, parsed.Scheme) && strings.EqualFold(target.landing.Host, parsed.Host) {
 			return i
 		}
 	}
