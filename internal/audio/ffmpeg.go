@@ -8,7 +8,7 @@ import (
 	"github.com/tikugato/trackdown-backend/internal/media"
 )
 
-const opusBitrate = "64k"
+const opusBitrate = "128k"
 
 func transcode(ctx context.Context, source, destination string) error {
 	return media.Run(ctx,
@@ -16,7 +16,6 @@ func transcode(ctx context.Context, source, destination string) error {
 		"-map_metadata", "-1",
 		"-c:a", "libopus",
 		"-b:a", opusBitrate,
-		"-ac", "1",
 		"-f", "opus",
 		"-y", destination,
 	)
