@@ -88,6 +88,7 @@ func NewServer(deps Deps) *http.Server {
 	mux.HandleFunc("GET /leaderboards", boardHandler(deps))
 	mux.HandleFunc("GET /daily/standings", dailyBoardHandler(deps))
 	mux.HandleFunc("GET /daily/distribution", dailyDistributionHandler(deps))
+	mux.HandleFunc("GET /daily/history", dailyHistoryHandler(deps))
 	mux.HandleFunc("GET /players/{id}", profileHandler(deps))
 	if deps.Metrics != nil {
 		mux.HandleFunc("GET /metrics", metricsHandler(deps))

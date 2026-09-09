@@ -196,3 +196,29 @@ func dailyBoardHandler(deps Deps) http.HandlerFunc {
 		writeJSON(w, http.StatusOK, board)
 	}
 }
+
+func dailyHistoryHandler(deps Deps) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), boardTimeout)
+		defer cancel()
+
+		me, err := requireMember(r, deps)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusUnauthorized)
+			return
+		}
+		filter, err := parseFilter(r.URL.Query())
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		limit, offset := page(r)
+		history, err := db.DailyHistory(ctx, deps.Pool, me.ID, filter, len(daily.Ladder), limit, offset)
+		if err != nil {
+			deps.Log.ErrorContext(ctx, "could not read daily history", "error", err)
+			http.Error(w, "lookup failed", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, http.StatusOK, history)
+	}
+}

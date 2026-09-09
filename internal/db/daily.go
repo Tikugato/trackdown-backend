@@ -52,6 +52,22 @@ type DailyEntry struct {
 	SolvedAt *time.Time `json:"solved_at,omitempty"`
 }
 
+type DailyHistoryEntry struct {
+	Date         string `json:"date"`
+	PoolID       string `json:"pool_id"`
+	PoolName     string `json:"pool_name"`
+	SongID       string `json:"song_id"`
+	Title        string `json:"title"`
+	Artist       string `json:"artist,omitempty"`
+	CoverURL     string `json:"cover_url,omitempty"`
+	Played       bool   `json:"played"`
+	Solved       bool   `json:"solved"`
+	ClipLengthMS int    `json:"clip_length_ms"`
+	Pattern      string `json:"pattern"`
+	Hints        int    `json:"hints"`
+	Points       int    `json:"points"`
+}
+
 type DailyBucket struct {
 	ClipLengthMS int `json:"clip_length_ms"`
 	Count        int `json:"count"`
@@ -197,10 +213,13 @@ func (f BoardFilter) attempts() *Clauses {
 	return c
 }
 
+func dailyPoints(steps string) string {
+	return "CASE WHEN da.solved THEN greatest(" + steps + " - da.attempts_used - cardinality(da.hints), 1) ELSE 0 END"
+}
+
 func DailyBoard(ctx context.Context, q Queryer, f BoardFilter, ladderSteps, limit, offset int) ([]DailyEntry, error) {
 	c := f.attempts()
-	c.Add("$%d::int > 0", ladderSteps)
-	steps := len(c.args)
+	points := dailyPoints(c.Bind(ladderSteps))
 	search := "true"
 	if f.Search != "" {
 		search = fmt.Sprintf("p.display_name ILIKE $%d", c.Next())
@@ -209,7 +228,7 @@ func DailyBoard(ctx context.Context, q Queryer, f BoardFilter, ladderSteps, limi
 	query := fmt.Sprintf(`
 		WITH scored AS (
 			SELECT da.player_id,
-			       sum(CASE WHEN da.solved THEN greatest($%d - da.attempts_used - cardinality(da.hints), 1) ELSE 0 END) AS points,
+			       sum(%s) AS points,
 			       count(*) AS played,
 			       count(*) FILTER (WHERE da.solved) AS solved,
 			       coalesce(sum(cardinality(da.hints)), 0) AS hints,
@@ -230,7 +249,7 @@ func DailyBoard(ctx context.Context, q Queryer, f BoardFilter, ladderSteps, limi
 		LEFT JOIN asset a ON a.id = p.avatar_asset_id
 		WHERE %s
 		ORDER BY c.place, c.first_solved, p.display_name
-		LIMIT $%d OFFSET $%d`, steps, c.Where(), search, c.Next(), c.Next()+1)
+		LIMIT $%d OFFSET $%d`, points, c.Where(), search, c.Next(), c.Next()+1)
 	rows, err := q.Query(ctx, query, append(c.args, limit, offset)...)
 	if err != nil {
 		return nil, fmt.Errorf("daily board: %w", err)
@@ -243,6 +262,54 @@ func DailyBoard(ctx context.Context, q Queryer, f BoardFilter, ladderSteps, limi
 	})
 	if entries == nil {
 		entries = []DailyEntry{}
+	}
+	return entries, err
+}
+
+func DailyHistory(ctx context.Context, q Queryer, playerID string, f BoardFilter, ladderSteps, limit, offset int) ([]DailyHistoryEntry, error) {
+	c := &Clauses{parts: []string{"dc.challenge_date < (now() AT TIME ZONE 'utc')::date"}}
+	me := c.Bind(playerID)
+	points := dailyPoints(c.Bind(ladderSteps))
+	if f.Since != "" {
+		c.Add("dc.challenge_date >= date_trunc($%d, now())::date", f.Since)
+	}
+	if len(f.PoolIDs) > 0 {
+		c.Add("dc.pool_id = ANY($%d::uuid[])", f.PoolIDs)
+	}
+	if f.Search != "" {
+		like := c.Bind(LikePattern(f.Search))
+		c.parts = append(c.parts, fmt.Sprintf("(s.title ILIKE %s OR ar.name ILIKE %s)", like, like))
+	}
+	query := fmt.Sprintf(`
+		SELECT dc.challenge_date, dc.pool_id, po.name, dc.song_id, s.title,
+		       coalesce(ar.name, ''), coalesce(cover.source_url, ''),
+		       da.player_id IS NOT NULL, coalesce(da.solved, false),
+		       coalesce(da.clip_length_ms, 0), coalesce(da.guess_pattern, ''),
+		       coalesce(cardinality(da.hints), 0), %s
+		FROM daily_challenge dc
+		JOIN pool po ON po.id = dc.pool_id
+		JOIN song s ON s.id = dc.song_id
+		LEFT JOIN artist ar ON ar.id = s.artist_id
+		LEFT JOIN asset cover ON cover.id = s.cover_asset_id
+		LEFT JOIN daily_attempt da ON da.daily_challenge_id = dc.id AND da.player_id = %s
+		WHERE %s
+		ORDER BY dc.challenge_date DESC, po.name
+		LIMIT $%d OFFSET $%d`, points, me, c.Where(), c.Next(), c.Next()+1)
+	rows, err := q.Query(ctx, query, append(c.args, limit, offset)...)
+	if err != nil {
+		return nil, fmt.Errorf("daily history: %w", err)
+	}
+	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (DailyHistoryEntry, error) {
+		var entry DailyHistoryEntry
+		var on time.Time
+		err := row.Scan(&on, &entry.PoolID, &entry.PoolName, &entry.SongID, &entry.Title,
+			&entry.Artist, &entry.CoverURL, &entry.Played, &entry.Solved,
+			&entry.ClipLengthMS, &entry.Pattern, &entry.Hints, &entry.Points)
+		entry.Date = on.Format(time.DateOnly)
+		return entry, err
+	})
+	if entries == nil {
+		entries = []DailyHistoryEntry{}
 	}
 	return entries, err
 }

@@ -67,6 +67,7 @@ Read from the environment at boot. The process refuses to start if any of it is 
 | `GET /players/{id}` | A Discord player's profile and stats under the same filters |
 | `GET /daily/standings` | Daily challenge standings, same filters plus `within=<clip ms>` and `friends=1` |
 | `GET /daily/distribution?pool=<id>` | How many finished today's daily at each clip length, plus a missed count |
+| `GET /daily/history` | Your past dailies, newest first, with the days you never played, same pool and time filters |
 | `GET /players?search=` | Discord players by name, for adding friends |
 | `GET /friends` | Your friends with live presence, plus pending requests both ways |
 | `POST /friends/{id}` | Send a request, or accept one that was waiting |

@@ -484,3 +484,128 @@ func TestHintsNeverDropASolveBelowOnePoint(t *testing.T) {
 		t.Errorf("board = %+v, want one row worth 1 point rather than a negative score", board)
 	}
 }
+
+func pastChallenge(t *testing.T, pool *pgxpool.Pool, made seeded, daysAgo, song int) db.Challenge {
+	t.Helper()
+	challenge := db.Challenge{
+		ID:     db.NewID(),
+		PoolID: made.poolID,
+		SongID: made.songIDs[song],
+		Date:   time.Now().UTC().AddDate(0, 0, -daysAgo).Format(time.DateOnly),
+	}
+	if err := db.CreateChallenge(context.Background(), pool, challenge); err != nil {
+		t.Fatalf("seed past challenge: %v", err)
+	}
+	return challenge
+}
+
+func TestDailyHistoryListsPastDaysIncludingOnesNeverPlayed(t *testing.T) {
+	service, made, pool := newService(t)
+	ctx := context.Background()
+	me := lobby.Player{ID: db.NewID(), Name: "Me"}
+
+	yesterday := pastChallenge(t, pool, made, 1, 0)
+	pastChallenge(t, pool, made, 2, 1)
+	if err := db.UpsertPlayers(ctx, pool, []db.PlayerRow{{ID: me.ID, Name: me.Name}}); err != nil {
+		t.Fatalf("UpsertPlayers: %v", err)
+	}
+	done := time.Now()
+	solved := db.Attempt{
+		ChallengeID: yesterday.ID, PlayerID: me.ID, Solved: true, ClipLengthMS: 100,
+		Pattern: markSolved, Guesses: []string{}, Hints: []string{"bpm"}, CompletedAt: &done,
+	}
+	if err := db.SaveAttempt(ctx, pool, solved); err != nil {
+		t.Fatalf("SaveAttempt: %v", err)
+	}
+	if _, err := service.State(ctx, me, made.poolID); err != nil {
+		t.Fatalf("State: %v", err)
+	}
+
+	history, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyHistory: %v", err)
+	}
+	if len(history) != 2 {
+		t.Fatalf("history has %d rows, want the two past days without today: %+v", len(history), history)
+	}
+	if history[0].Date != yesterday.Date || !history[0].Played || !history[0].Solved {
+		t.Errorf("newest row = %+v, want yesterday solved", history[0])
+	}
+	if history[0].Points != len(Ladder)-1 || history[0].Hints != 1 {
+		t.Errorf("newest row scored %d with %d hints, want %d after one hint", history[0].Points, history[0].Hints, len(Ladder)-1)
+	}
+	if history[1].Played || history[1].Points != 0 {
+		t.Errorf("older row = %+v, want an untouched day worth nothing", history[1])
+	}
+	if history[1].Title == "" || history[1].SongID != made.songIDs[1] {
+		t.Errorf("older row = %+v, want the song revealed for a day that is over", history[1])
+	}
+}
+
+func TestDailyHistoryFiltersByPoolAndPages(t *testing.T) {
+	_, made, pool := newService(t)
+	ctx := context.Background()
+	me := lobby.Player{ID: db.NewID(), Name: "Me"}
+
+	pastChallenge(t, pool, made, 1, 0)
+	pastChallenge(t, pool, made, 2, 1)
+	if err := db.UpsertPlayers(ctx, pool, []db.PlayerRow{{ID: me.ID, Name: me.Name}}); err != nil {
+		t.Fatalf("UpsertPlayers: %v", err)
+	}
+
+	page, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{PoolIDs: []string{made.poolID}}, len(Ladder), 1, 1)
+	if err != nil {
+		t.Fatalf("DailyHistory: %v", err)
+	}
+	if len(page) != 1 || page[0].PoolID != made.poolID {
+		t.Fatalf("second page = %+v, want one row from the asked pool", page)
+	}
+	elsewhere, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{PoolIDs: []string{db.NewID()}}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyHistory other pool: %v", err)
+	}
+	if len(elsewhere) != 0 {
+		t.Errorf("other pool = %+v, want nothing", elsewhere)
+	}
+}
+
+func TestDailyHistorySearchesTitlesAndArtists(t *testing.T) {
+	_, made, pool := newService(t)
+	ctx := context.Background()
+	me := lobby.Player{ID: db.NewID(), Name: "Me"}
+
+	pastChallenge(t, pool, made, 1, 0)
+	pastChallenge(t, pool, made, 2, 1)
+	if err := db.UpsertPlayers(ctx, pool, []db.PlayerRow{{ID: me.ID, Name: me.Name}}); err != nil {
+		t.Fatalf("UpsertPlayers: %v", err)
+	}
+
+	found, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{Search: "song 2"}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyHistory search: %v", err)
+	}
+	if len(found) != 1 || found[0].SongID != made.songIDs[1] {
+		t.Fatalf("search for a title = %+v, want only the second song", found)
+	}
+	artistID := db.NewID()
+	if _, err := pool.Exec(ctx, `INSERT INTO artist (id, name, name_normalized) VALUES ($1, 'Camellia', 'camellia')`, artistID); err != nil {
+		t.Fatalf("seed artist: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE song SET artist_id = $1 WHERE id = $2`, artistID, made.songIDs[0]); err != nil {
+		t.Fatalf("attach artist: %v", err)
+	}
+	byArtist, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{Search: "camel"}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyHistory artist search: %v", err)
+	}
+	if len(byArtist) != 1 || byArtist[0].SongID != made.songIDs[0] || byArtist[0].Artist != "Camellia" {
+		t.Errorf("search by artist = %+v, want the day whose track is by Camellia", byArtist)
+	}
+	none, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{Search: "nothing like this"}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyHistory empty search: %v", err)
+	}
+	if len(none) != 0 {
+		t.Errorf("search with no match = %+v, want nothing", none)
+	}
+}

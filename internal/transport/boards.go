@@ -71,16 +71,24 @@ var (
 	errNoMember     = errors.New("log in with Discord to filter by friends")
 )
 
+func requireMember(r *http.Request, deps Deps) (lobby.Player, error) {
+	if deps.Members == nil {
+		return lobby.Player{}, errNoMember
+	}
+	me, err := deps.Members.Principal(r)
+	if err != nil || me.IsGuest {
+		return lobby.Player{}, errNoMember
+	}
+	return me, nil
+}
+
 func friendsFilter(r *http.Request, deps Deps, filter db.BoardFilter) (db.BoardFilter, error) {
 	if !wantsFriends(r.URL.Query().Get("friends")) {
 		return filter, nil
 	}
-	if deps.Members == nil {
-		return filter, errNoMember
-	}
-	me, err := deps.Members.Principal(r)
-	if err != nil || me.IsGuest {
-		return filter, errNoMember
+	me, err := requireMember(r, deps)
+	if err != nil {
+		return filter, err
 	}
 	filter.FriendsOf = me.ID
 	return filter, nil

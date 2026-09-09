@@ -164,3 +164,19 @@ func TestFriendsFilterNeedsAMember(t *testing.T) {
 		t.Errorf("unfiltered request = %+v, %v", filter, err)
 	}
 }
+
+func TestDailyHistoryIsForSignedInMembersOnly(t *testing.T) {
+	request, _ := http.NewRequest(http.MethodGet, "/daily/history", nil)
+	if _, err := requireMember(request, Deps{}); err != errNoMember {
+		t.Errorf("no members source gave %v, want errNoMember", err)
+	}
+	guest := fakeMembers{player: lobby.Player{ID: "guest-1", Name: "Guest", IsGuest: true}}
+	if _, err := requireMember(request, Deps{Members: guest}); err != errNoMember {
+		t.Errorf("guest gave %v, want errNoMember", err)
+	}
+	member := fakeMembers{player: lobby.Player{ID: "member-1", Name: "Member"}}
+	me, err := requireMember(request, Deps{Members: member})
+	if err != nil || me.ID != "member-1" {
+		t.Errorf("member = %+v, %v", me, err)
+	}
+}
