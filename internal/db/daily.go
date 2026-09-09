@@ -209,7 +209,7 @@ func DailyBoard(ctx context.Context, q Queryer, f BoardFilter, ladderSteps, limi
 	query := fmt.Sprintf(`
 		WITH scored AS (
 			SELECT da.player_id,
-			       sum(CASE WHEN da.solved THEN $%d - da.attempts_used ELSE 0 END) AS points,
+			       sum(CASE WHEN da.solved THEN greatest($%d - da.attempts_used - cardinality(da.hints), 1) ELSE 0 END) AS points,
 			       count(*) AS played,
 			       count(*) FILTER (WHERE da.solved) AS solved,
 			       coalesce(sum(cardinality(da.hints)), 0) AS hints,

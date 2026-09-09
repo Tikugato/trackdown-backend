@@ -379,7 +379,7 @@ func TestDailyBoardTiesPlayersWhoMatchOnPointsAndHints(t *testing.T) {
 	}
 }
 
-func TestDailyBoardRanksByClipLengthThenHintsAndFiltersByFriends(t *testing.T) {
+func TestDailyBoardCountsAHintLikeAWrongGuessAndFiltersByFriends(t *testing.T) {
 	service, made, pool := newService(t)
 	ctx := context.Background()
 	quick := lobby.Player{ID: db.NewID(), Name: "Quick"}
@@ -423,11 +423,11 @@ func TestDailyBoardRanksByClipLengthThenHintsAndFiltersByFriends(t *testing.T) {
 	if board[0].PlayerID != quick.ID || board[0].Points != 6 || board[0].FastestMS != 100 {
 		t.Errorf("first = %+v, want quick with 6 points at 100ms", board[0])
 	}
-	if board[1].PlayerID != hinted.ID || board[1].Hints != 1 || board[1].Place != 2 {
-		t.Errorf("second = %+v, want hinted behind quick on hints", board[1])
+	if board[1].PlayerID != slow.ID || board[1].Points != 5 || board[1].FastestMS != 500 {
+		t.Errorf("second = %+v, want slow with 5 points at 500ms", board[1])
 	}
-	if board[2].PlayerID != slow.ID || board[2].Points != 5 || board[2].FastestMS != 500 {
-		t.Errorf("third = %+v, want slow with 5 points at 500ms", board[2])
+	if board[2].PlayerID != hinted.ID || board[2].Points != 5 || board[2].Hints != 1 || board[2].Place != 3 {
+		t.Errorf("third = %+v, want the hinted 100ms solve docked to 5 points and placed behind slow", board[2])
 	}
 
 	friends, err := db.DailyBoard(ctx, pool, db.BoardFilter{FriendsOf: quick.ID}, len(Ladder), 50, 0)
@@ -450,5 +450,37 @@ func TestDailyBoardRanksByClipLengthThenHintsAndFiltersByFriends(t *testing.T) {
 	}
 	if len(noHints) != 2 {
 		t.Errorf("no hints = %+v, want quick and slow", noHints)
+	}
+}
+
+func TestHintsNeverDropASolveBelowOnePoint(t *testing.T) {
+	service, made, pool := newService(t)
+	ctx := context.Background()
+	late := lobby.Player{ID: db.NewID(), Name: "Late"}
+
+	view, err := service.State(ctx, late, made.poolID)
+	if err != nil {
+		t.Fatalf("State: %v", err)
+	}
+	for _, kind := range []string{"bpm", "cover"} {
+		if _, err := service.Hint(ctx, late, made.poolID, kind); err != nil {
+			t.Fatalf("Hint: %v", err)
+		}
+	}
+	for range len(Ladder) - 1 {
+		if _, err := service.Skip(ctx, late, made.poolID); err != nil {
+			t.Fatalf("Skip: %v", err)
+		}
+	}
+	if _, err := service.Guess(ctx, late, made.poolID, answer(t, view)); err != nil {
+		t.Fatalf("Guess: %v", err)
+	}
+
+	board, err := db.DailyBoard(ctx, pool, db.BoardFilter{Since: "day", PoolIDs: []string{made.poolID}}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyBoard: %v", err)
+	}
+	if len(board) != 1 || board[0].Points != 1 {
+		t.Errorf("board = %+v, want one row worth 1 point rather than a negative score", board)
 	}
 }
