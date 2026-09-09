@@ -58,6 +58,7 @@ type DailyHistoryEntry struct {
 	PoolName     string `json:"pool_name"`
 	SongID       string `json:"song_id"`
 	Title        string `json:"title"`
+	Subtitle     string `json:"subtitle,omitempty"`
 	Artist       string `json:"artist,omitempty"`
 	CoverURL     string `json:"cover_url,omitempty"`
 	Played       bool   `json:"played"`
@@ -201,16 +202,20 @@ func (f BoardFilter) attempts() *Clauses {
 	if len(f.PoolIDs) > 0 {
 		c.Add("dc.pool_id = ANY($%d::uuid[])", f.PoolIDs)
 	}
+	c.attemptOutcome(f)
+	if f.FriendsOf != "" {
+		c.friendsOf("da.player_id", f.FriendsOf)
+	}
+	return c
+}
+
+func (c *Clauses) attemptOutcome(f BoardFilter) {
 	if f.HintKinds != nil {
 		c.Add("da.hints = $%d::text[]", f.HintKinds)
 	}
 	if f.WithinMS > 0 {
 		c.Add("da.solved AND da.clip_length_ms <= $%d", f.WithinMS)
 	}
-	if f.FriendsOf != "" {
-		c.friendsOf("da.player_id", f.FriendsOf)
-	}
-	return c
 }
 
 func dailyPoints(steps string) string {
@@ -276,12 +281,13 @@ func DailyHistory(ctx context.Context, q Queryer, playerID string, f BoardFilter
 	if len(f.PoolIDs) > 0 {
 		c.Add("dc.pool_id = ANY($%d::uuid[])", f.PoolIDs)
 	}
+	c.attemptOutcome(f)
 	if f.Search != "" {
 		like := c.Bind(LikePattern(f.Search))
-		c.parts = append(c.parts, fmt.Sprintf("(s.title ILIKE %s OR ar.name ILIKE %s)", like, like))
+		c.parts = append(c.parts, fmt.Sprintf("(s.title ILIKE %s OR s.subtitle ILIKE %s OR ar.name ILIKE %s)", like, like, like))
 	}
 	query := fmt.Sprintf(`
-		SELECT dc.challenge_date, dc.pool_id, po.name, dc.song_id, s.title,
+		SELECT dc.challenge_date, dc.pool_id, po.name, dc.song_id, s.title, coalesce(s.subtitle, ''),
 		       coalesce(ar.name, ''), coalesce(cover.source_url, ''),
 		       da.player_id IS NOT NULL, coalesce(da.solved, false),
 		       coalesce(da.clip_length_ms, 0), coalesce(da.guess_pattern, ''),
@@ -302,7 +308,7 @@ func DailyHistory(ctx context.Context, q Queryer, playerID string, f BoardFilter
 	entries, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (DailyHistoryEntry, error) {
 		var entry DailyHistoryEntry
 		var on time.Time
-		err := row.Scan(&on, &entry.PoolID, &entry.PoolName, &entry.SongID, &entry.Title,
+		err := row.Scan(&on, &entry.PoolID, &entry.PoolName, &entry.SongID, &entry.Title, &entry.Subtitle,
 			&entry.Artist, &entry.CoverURL, &entry.Played, &entry.Solved,
 			&entry.ClipLengthMS, &entry.Pattern, &entry.Hints, &entry.Points)
 		entry.Date = on.Format(time.DateOnly)

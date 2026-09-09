@@ -609,3 +609,78 @@ func TestDailyHistorySearchesTitlesAndArtists(t *testing.T) {
 		t.Errorf("search with no match = %+v, want nothing", none)
 	}
 }
+
+func TestDailyHistoryNarrowsByClipLengthHintsAndWindow(t *testing.T) {
+	_, made, pool := newService(t)
+	ctx := context.Background()
+	me := lobby.Player{ID: db.NewID(), Name: "Me"}
+
+	quick := pastChallenge(t, pool, made, 1, 0)
+	slow := pastChallenge(t, pool, made, 40, 1)
+	if err := db.UpsertPlayers(ctx, pool, []db.PlayerRow{{ID: me.ID, Name: me.Name}}); err != nil {
+		t.Fatalf("UpsertPlayers: %v", err)
+	}
+	done := time.Now()
+	attempts := []db.Attempt{
+		{ChallengeID: quick.ID, PlayerID: me.ID, Solved: true, ClipLengthMS: 100, Pattern: markSolved, Guesses: []string{}, Hints: []string{}, CompletedAt: &done},
+		{ChallengeID: slow.ID, PlayerID: me.ID, Step: 3, Solved: true, ClipLengthMS: 2000, Pattern: "xxxo", Guesses: []string{}, Hints: []string{"bpm"}, CompletedAt: &done},
+	}
+	for _, attempt := range attempts {
+		if err := db.SaveAttempt(ctx, pool, attempt); err != nil {
+			t.Fatalf("SaveAttempt: %v", err)
+		}
+	}
+
+	within, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{WithinMS: 100}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyHistory within: %v", err)
+	}
+	if len(within) != 1 || within[0].ClipLengthMS != 100 {
+		t.Errorf("within 100ms = %+v, want only the fastest solve", within)
+	}
+	clean, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{HintKinds: []string{}}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyHistory no hints: %v", err)
+	}
+	if len(clean) != 1 || clean[0].Hints != 0 {
+		t.Errorf("no hints = %+v, want only the unhinted solve", clean)
+	}
+	hinted, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{HintKinds: []string{"bpm"}}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyHistory bpm hint: %v", err)
+	}
+	if len(hinted) != 1 || hinted[0].Hints != 1 {
+		t.Errorf("bpm hint = %+v, want only the hinted solve", hinted)
+	}
+	recent, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{Since: "month"}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyHistory window: %v", err)
+	}
+	for _, row := range recent {
+		if row.Date < time.Now().UTC().AddDate(0, 0, -31).Format(time.DateOnly) {
+			t.Errorf("this month = %+v, want nothing older than the window", recent)
+		}
+	}
+}
+
+func TestDailyHistorySearchesSubtitles(t *testing.T) {
+	_, made, pool := newService(t)
+	ctx := context.Background()
+	me := lobby.Player{ID: db.NewID(), Name: "Me"}
+
+	pastChallenge(t, pool, made, 1, 0)
+	if _, err := pool.Exec(ctx, `UPDATE song SET subtitle = 'Hardcore Remix' WHERE id = $1`, made.songIDs[0]); err != nil {
+		t.Fatalf("set subtitle: %v", err)
+	}
+	if err := db.UpsertPlayers(ctx, pool, []db.PlayerRow{{ID: me.ID, Name: me.Name}}); err != nil {
+		t.Fatalf("UpsertPlayers: %v", err)
+	}
+
+	found, err := db.DailyHistory(ctx, pool, me.ID, db.BoardFilter{Search: "hardcore"}, len(Ladder), 50, 0)
+	if err != nil {
+		t.Fatalf("DailyHistory subtitle search: %v", err)
+	}
+	if len(found) != 1 || found[0].Subtitle != "Hardcore Remix" {
+		t.Errorf("subtitle search = %+v, want the day whose track carries that subtitle", found)
+	}
+}
